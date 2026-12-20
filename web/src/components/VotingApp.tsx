@@ -5,9 +5,15 @@ import { ethers } from "ethers";
 import CreateDisputeForm, { type CreateDisputeInput } from "./CreateDisputeForm";
 import DisputeCard from "./DisputeCard";
 import {
+  CheckIcon,
+  ChevronDownIcon,
+  CloseIcon,
+  CopyIcon,
   FilePlusIcon,
   HelpCircleIcon,
   LockIcon,
+  LogOutIcon,
+  MenuIcon,
   RefreshIcon,
   ScaleIcon,
   SearchIcon,
@@ -35,7 +41,7 @@ type Eth = NonNullable<Window["ethereum"]>;
 
 const NAV_ITEMS = [
   { id: "disputes", label: "Disputes", href: "#disputes", Icon: ScaleIcon },
-  { id: "create", label: "Open a dispute", href: "#create", Icon: FilePlusIcon },
+  { id: "create", label: "New dispute", href: "#create", Icon: FilePlusIcon },
   { id: "how", label: "How it works", href: "#how", Icon: HelpCircleIcon },
   { id: "ai", label: "AI briefing", href: "#ai", Icon: SparklesIcon },
 ] as const;
@@ -81,6 +87,10 @@ export default function VotingApp() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [activeNav, setActiveNav] = useState<string>("disputes");
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [walletMenuOpen, setWalletMenuOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [balance, setBalance] = useState("");
 
   const [account, setAccount] = useState("");
   const [signer, setSigner] = useState<ethers.Signer | null>(null);
@@ -177,6 +187,7 @@ export default function VotingApp() {
           setAccount("");
           setSigner(null);
           setWalletChainId(null);
+          setWalletMenuOpen(false);
           return;
         }
         let chainHex = (await eth.request({ method: "eth_chainId" })) as string;
@@ -218,8 +229,58 @@ export default function VotingApp() {
   );
 
   const connect = useCallback(() => {
+    setWalletMenuOpen(false);
     syncWallet(true);
   }, [syncWallet]);
+
+  useEffect(() => {
+    if (!account) {
+      setBalance("");
+      return;
+    }
+    let cancelled = false;
+    provider
+      .getBalance(account)
+      .then((wei) => {
+        if (!cancelled) setBalance(Number(ethers.formatEther(wei)).toFixed(4));
+      })
+      .catch(() => {
+        if (!cancelled) setBalance("");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [account, provider, chainNow]);
+
+  const disconnect = useCallback(() => {
+    setWalletMenuOpen(false);
+    setAccount("");
+    setSigner(null);
+    setWalletChainId(null);
+    setBalance("");
+    notify("info", "Wallet disconnected from this app.");
+  }, [notify]);
+
+  const copyAddress = useCallback(async () => {
+    if (!account) return;
+    try {
+      await navigator.clipboard.writeText(account);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+      notify("success", "Wallet address copied.");
+    } catch {
+      notify("error", "Could not copy the address from this browser.");
+    }
+  }, [account, notify]);
+
+  useEffect(() => {
+    if (!walletMenuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setWalletMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [walletMenuOpen]);
 
   useEffect(() => {
     const eth = window.ethereum as Eth | undefined;
@@ -284,52 +345,86 @@ export default function VotingApp() {
 
   return (
     <div className="app-shell" id="top">
-      <aside className="rail" aria-label="Primary">
-        <div className="rail-top">
-          <a href="#top" className="rail-logo" aria-label="Synq home" title="Synq">
+      <button
+        type="button"
+        className="mobile-nav-toggle"
+        aria-label={mobileNavOpen ? "Close navigation menu" : "Open navigation menu"}
+        aria-expanded={mobileNavOpen}
+        onClick={() => setMobileNavOpen((open) => !open)}
+      >
+        {mobileNavOpen ? <CloseIcon size={20} /> : <MenuIcon size={20} />}
+      </button>
+      {mobileNavOpen ? (
+        <div
+          className="rail-backdrop"
+          aria-hidden="true"
+          onClick={() => setMobileNavOpen(false)}
+        />
+      ) : null}
+
+      <aside className={`rail ${mobileNavOpen ? "open" : ""}`} aria-label="Primary">
+        <div className="rail-head">
+          <a
+            href="#top"
+            className="rail-logo"
+            aria-label="Synq home"
+            title="Synq"
+            onClick={() => setMobileNavOpen(false)}
+          >
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/synq-logo.png" alt="Synq" width={44} height={44} />
+            <img src="/synq-logo.png" alt="Synq" width={36} height={36} />
+            <span className="rail-wordmark">Synq</span>
           </a>
-          <nav className="rail-nav" aria-label="Sections">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.Icon;
-              return (
-                <a
-                  key={item.id}
-                  href={item.href}
-                  title={item.label}
-                  aria-label={item.label}
-                  aria-current={activeNav === item.id ? "true" : undefined}
-                  className={`rail-link ${activeNav === item.id ? "active" : ""}`}
-                  onClick={() => setActiveNav(item.id)}
-                >
-                  <Icon size={22} />
-                </a>
-              );
-            })}
-          </nav>
         </div>
+        <nav className="rail-nav" aria-label="Sections">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.Icon;
+            const active = activeNav === item.id;
+            return (
+              <a
+                key={item.id}
+                href={item.href}
+                title={item.label}
+                aria-label={item.label}
+                aria-current={active ? "true" : undefined}
+                className={`rail-link ${active ? "active" : ""}`}
+                onClick={(e) => {
+                  setActiveNav(item.id);
+                  setMobileNavOpen(false);
+                  (e.currentTarget as HTMLElement).blur();
+                }}
+              >
+                <Icon size={24} />
+                <span className="rail-label">{item.label}</span>
+              </a>
+            );
+          })}
+        </nav>
         <div className="rail-bottom">
           {account ? (
-            <button
-              type="button"
-              className="rail-avatar"
-              title={account}
-              aria-label={`Connected wallet ${shortAddr(account)}`}
-              onClick={connect}
-            >
-              {account.slice(2, 3)}
-            </button>
+            <div className="rail-identity" title={account}>
+              <span className="rail-avatar">{account.slice(2, 3)}</span>
+              <span className="rail-id-copy">
+                <b>{shortAddr(account, 4)}</b>
+                <small>BNB Testnet 97</small>
+              </span>
+            </div>
           ) : (
             <button
               type="button"
-              className="rail-avatar rail-avatar-off"
+              className="rail-identity"
               title="Connect wallet"
               aria-label="Connect wallet"
               onClick={connect}
               disabled={walletBusy}
             >
-              <UserIcon size={20} />
+              <span className="rail-avatar rail-avatar-off">
+                <UserIcon size={20} />
+              </span>
+              <span className="rail-id-copy">
+                <b>Guest User</b>
+                <small>Connect wallet</small>
+              </span>
             </button>
           )}
         </div>
@@ -338,10 +433,19 @@ export default function VotingApp() {
       <div className="content">
         <header className="app-header">
           <div className="header-title">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img className="header-logo" src="/synq-logo.png" alt="Synq" width={40} height={40} />
             <div>
-              <h1 className="page-title">Sealed Dispute Voting</h1>
+              <div className="title-row">
+                <h1 className="page-title">Sealed Dispute Voting</h1>
+                <div className="help-wrap">
+                  <a href="#how" className="help-dot" aria-label="About sealed dispute voting">
+                    ?
+                  </a>
+                  <div className="help-tip" role="tooltip">
+                    Jurors commit a sealed vote, reveal it after the deadline, and the contract
+                    finalizes the outcome automatically from the public tally. No admin discretion.
+                  </div>
+                </div>
+              </div>
               <p className="header-sub">Private jury votes · verifiable on-chain outcomes</p>
             </div>
           </div>
@@ -355,24 +459,96 @@ export default function VotingApp() {
             >
               <i className="dot" /> BNB Testnet · 97
             </a>
-            {account ? (
-              walletChainId === CHAIN_ID ? (
-                <div className="wallet-chip" title={account}>
-                  <span className="wallet-avatar">{account.slice(2, 4).toUpperCase()}</span>
-                  <span className="mono">{shortAddr(account, 4)}</span>
-                </div>
+            <div className="wallet-wrap">
+              {account ? (
+                walletChainId === CHAIN_ID ? (
+                  <button
+                    type="button"
+                    className="wallet-pill"
+                    onClick={() => setWalletMenuOpen((open) => !open)}
+                    aria-haspopup="menu"
+                    aria-expanded={walletMenuOpen}
+                    title={account}
+                  >
+                    <span className="wallet-pill-balance mono">
+                      {balance ? `${balance} tBNB` : "… tBNB"}
+                    </span>
+                    <span className="wallet-pill-sep" aria-hidden="true">
+                      |
+                    </span>
+                    <span className="wallet-pill-addr mono">{shortAddr(account, 4)}</span>
+                    <ChevronDownIcon
+                      size={15}
+                      className={`wallet-chevron ${walletMenuOpen ? "open" : ""}`}
+                    />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="wallet-pill"
+                    onClick={connect}
+                    disabled={walletBusy}
+                    title="Switch wallet to BNB Smart Chain Testnet (chain 97)"
+                  >
+                    <i className="wallet-dot warn" />
+                    <span>Switch to chain 97</span>
+                  </button>
+                )
               ) : (
-                <button className="btn btn-primary btn-small" onClick={connect} disabled={walletBusy}>
-                  <WalletIcon size={16} />
-                  Switch to chain 97
+                <button className="btn btn-primary" onClick={connect} disabled={walletBusy}>
+                  {walletBusy ? <span className="btn-spinner" /> : <WalletIcon size={16} />}
+                  <span>{walletBusy ? "Connecting…" : "Connect Wallet"}</span>
                 </button>
-              )
-            ) : (
-              <button className="btn btn-primary" onClick={connect} disabled={walletBusy}>
-                <WalletIcon size={17} />
-                {walletBusy ? "Connecting…" : "Connect Wallet"}
-              </button>
-            )}
+              )}
+
+              {walletMenuOpen && account ? (
+                <>
+                  <div
+                    className="wallet-backdrop"
+                    aria-hidden="true"
+                    onClick={() => setWalletMenuOpen(false)}
+                  />
+                  <div className="wallet-menu" role="menu">
+                    <div className="wallet-menu-head">
+                      <span className="wallet-menu-avatar">{account.slice(2, 3)}</span>
+                      <div className="wallet-menu-id">
+                        <b>Connected</b>
+                        <small>
+                          <i className="dot" /> BNB Smart Chain Testnet · 97
+                        </small>
+                      </div>
+                    </div>
+                    <div className="wallet-menu-addr">
+                      <span className="mono wrap small">{account}</span>
+                      <button
+                        type="button"
+                        className="wallet-menu-copy"
+                        onClick={copyAddress}
+                        title="Copy address"
+                        aria-label="Copy full wallet address"
+                      >
+                        {copied ? <CheckIcon size={15} /> : <CopyIcon size={15} />}
+                      </button>
+                    </div>
+                    <div className="wallet-menu-actions">
+                      <a
+                        className="btn btn-primary btn-small"
+                        href={explorerAddress(account)}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={() => setWalletMenuOpen(false)}
+                      >
+                        View on BscScan ↗
+                      </a>
+                      <button type="button" className="btn btn-ghost btn-small" onClick={disconnect}>
+                        <LogOutIcon size={14} />
+                        Disconnect
+                      </button>
+                    </div>
+                  </div>
+                </>
+              ) : null}
+            </div>
           </div>
         </header>
 

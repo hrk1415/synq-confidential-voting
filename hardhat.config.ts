@@ -1,6 +1,12 @@
 import "@nomicfoundation/hardhat-ethers";
 import "@nomicfoundation/hardhat-chai-matchers";
+import * as dotenv from "dotenv";
 import type { HardhatUserConfig } from "hardhat/config";
+
+dotenv.config();
+
+const RPC_URL = process.env.RPC_URL || "https://bsc-testnet-rpc.publicnode.com";
+const PRIVATE_KEY = process.env.PRIVATE_KEY;
 
 const config: HardhatUserConfig = {
   solidity: {
@@ -13,6 +19,11 @@ const config: HardhatUserConfig = {
   networks: {
     hardhat: {
       chainId: 31337,
+    },
+    bnbTestnet: {
+      url: RPC_URL,
+      chainId: 97,
+      accounts: PRIVATE_KEY ? [PRIVATE_KEY] : [],
     },
   },
   paths: {

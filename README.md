@@ -12,6 +12,87 @@
 
 ---
 
+## 0. Real Primus integration on BNB Testnet 97 — current status
+
+> **বাংলা:** আসল Primus SDK (`@primuslabs/fhetransform-sdk@0.4.7`) আর BNB Testnet 97-এর আসল
+> on-chain system contracts (FHEExecutor / ACL / Decryption) দিয়ে `ConfidentialVotingPrimus`
+> লেখা ও compile করা হয়েছে, এবং fork-smoke টেস্টে আসল 97 state-এর বিরুদ্ধে যাচাই করা হয়েছে।
+> কিন্তু **আসল end-to-end (`vote` → `publicDecrypt` → `finalize`) এখনো হয়নি**, কারণ দুইটা
+> বাহ্যিক blocker: (১) Primus-এর testnet Jazz relayer-এর tBNB শেষ (server error quote নিচে),
+> (২) আমাদের throwaway deployer wallet-এ tBNB নেই। Nice-to-know: নতুন
+> `@primuslabs/fhe-contracts` npm-এ publish নেই, তাই `nc97-fhe-contracts@0.1.0` alias করে
+> আর 97-এ deployed real ABI-র সাথে মিলিয়ে `PrimusConfig97.sol` লেখা হয়েছে।
+
+### What is implemented (real, not mock)
+
+| File | Purpose |
+|---|---|
+| `contracts/primus/PrimusConfig97.sol` | chain-97-only wiring to the real Primus contracts (`ACL 0x73d8…98B5`, `FHEExecutor 0xfA1f…1ceb`, `Decryption 0x979A…b4d7`), `chargeFee`, `_makePubliclyDecryptable` (ACL `allowForDecryption`), `_checkDecryptionProof` (Decryption `verifyPublicDecryptionEIP712KMSSignature`) |
+| `contracts/primus/ConfidentialVotingPrimus.sol` | Same dispute logic as the mock POC, compiled against the real `FHE` library: `fromUnverified`, `eq` (scalar), `select`, `add`, `accessPolicy`, public-decryptable tallies, sync KMS proof check in `finalize` |
+| `scripts/deploy-bnb97.mjs` | Deploys to chain 97 using `PRIVATE_KEY`/`RPC_URL` from `.env`, writes `deployments/bnb97.json` |
+| `scripts/e2e-bnb97.mjs` | Real flow: `createDispute` → SDK `encrypt` ×3 → `vote` ×3 → `closeVoting` → SDK `publicDecrypt` → `finalize`, writes `deployments/bnb97.e2e.json` |
+| `scripts/fork-smoke-bnb97.ts` + `hardhat.fork97.config.ts` | Local Hardhat chain forked from **live 97 state**, talks to the real deployed Primus system contracts (no mocks) |
+
+### Verified on a fork of live 97 state (`npm run smoke:fork97`)
+
+Run against block `149533963` with the real deployed FHEExecutor / ACL / Decryption:
+
+- `createDispute` with `msg.value = 0` → reverts with `ZeroAmount()` (`0x1f2a2005`) from the real
+  FHEExecutor `chargeFee`. With `msg.value = 0.0001 tBNB` → succeeds (gas `382283`).
+- Two real `trivialEncrypt` calls produce equal encrypted-zero handles
+  (`0x893cf3ef…100321`); `ACL.isAllowed(handle, voting) == true`,
+  `ACL.isAllowedForDecryption(handle) == false`.
+- `vote` by a non-juror with `0.000936 tBNB` attached → `NotJuror()` (proves the real
+  `chargeFee(msg.sender)` call executes and the guard fires afterwards).
+- `closeVoting` → real `ACL.isAllowedForDecryption(handle) == true` for all three tally handles.
+- `finalize` with a forged proof → reverts with `DeserializingDecryptionProofFail()`
+  (`0x8d9c3069`) from the real Decryption contract.
+
+### Real SDK check (hosted Jazz testnet)
+
+`@primuslabs/fhetransform-sdk@0.4.7` is installed and its Node/WASM path works up to the
+hosted Jazz call: key URL fetch, TFHE ZK encryption locally, then `POST /v2/input-proof`
+(202, job queued). The job then fails while Primus' own relayer tries to send the on-chain
+proof-registration transaction:
+
+```
+Transaction failed: server returned an error response: error code -32000:
+insufficient funds for gas * price + value: balance 3050352595965,
+tx cost 13082200000000, overshot 10031847404035
+```
+
+So `encrypt` cannot currently return handles/inputProof on 97 — this is a Primus testnet
+infrastructure issue (no `VerifyProofRequest` logs on `0x2612…C4dec` in the last ~120k blocks,
+no ACL/Decryption logs in the last 60k blocks at the time of testing). Mainnet Jazz rejects
+chain 97 (`Must match Gateway chain ID 56; received 97`), so there is no alternative endpoint.
+
+### Blocker & how to finish
+
+1. **Primus Jazz testnet relayer must be funded / operational again** (contact Primus, or wait
+   for them to top it up). Without it no real `encrypt`/`publicDecrypt` proof on 97.
+2. **Fund the deployer** `0x72e4F828bf4b08Fac447568aA1E3166228cC2b78` (throwaway testnet-only
+   key in `.env`) with testnet tBNB via a BNB testnet faucet, e.g. ~0.05 tBNB (covers deploy
+   gas + `createDispute` + 3 × 0.002 tBNB juror funding + vote fees; a vote costs ≈ 0.000459
+   tBNB of FHE fees at current on-chain op prices).
+3. Then run:
+   ```bash
+   npm run deploy:bnb97    # writes deployments/bnb97.json
+   npm run e2e:bnb97       # real encrypt -> vote x3 -> close -> publicDecrypt -> finalize
+   ```
+
+### On-chain fee notes (BNB Testnet 97, read live from FHEExecutor)
+
+- `getAllOpPrices()`: `fheAdd` 108000 gwei, `fheEq` 9000 gwei, `fheIfThenElse` 36000 gwei,
+  `trivialEncrypt` 0, `verifyAttestation` 0 (indices 1, 9, 15, 16, 17).
+- `vote` runs `verifyAttestation` + 3×`fheEq` + 3×`fheIfThenElse` + 3×`fheAdd` ≈
+  `4.59e14 wei` = **0.000459 tBNB**. `sdk.estimateFheFee(addr, "vote", 97n)` returns a
+  conservative `0.000936 tBNB`; overfunding stays as prepaid balance on the FHEExecutor.
+- `createDispute` only runs 2×`trivialEncrypt` (price 0), but `chargeFee` reverts on
+  `msg.value == 0`, so attach a tiny nonzero value (script uses 0.0001 tBNB).
+- `closeVoting` and `finalize` do no fee-bearing FHE ops, so they are plain (non-payable).
+
+---
+
 ## 1. What this POC shows
 
 - A Synq-style dispute (`dealId`, whitelisted jurors, deadline, quorum) with three outcomes:
@@ -138,22 +219,25 @@ and re-applies ACL policies instead of reviving old ones.
 ```
 synq-confidential-voting/
 ├── contracts/
-│   ├── ConfidentialVoting.sol        # app logic: disputes, encrypted voting, close, finalize
-│   ├── fhe/
-│   │   ├── Types.sol                 # PermissionType, ve_uint32, ve_bool, uve_uint32
-│   │   ├── IFHEVM.sol                # executor + ACL + proof-check interface
-│   │   ├── FHE.sol                   # Primus-style library facade (same function names)
-│   │   └── MockPrimusConfig.sol      # wires the library to MockFHEVM
-│   └── mocks/
-│       └── MockFHEVM.sol             # local mock: ACL + ops + ECDSA "KMS" proof verifier
+│   ├── ConfidentialVoting.sol        # mock POC app logic
+│   ├── fhe/                          # mock-side Primus-style library facade
+│   ├── mocks/
+│   │   └── MockFHEVM.sol             # local mock: ACL + ops + ECDSA "KMS" proof verifier
+│   └── primus/
+│       ├── PrimusConfig97.sol        # real BNB Testnet 97 wiring (ACL/Executor/Decryption, fees)
+│       └── ConfidentialVotingPrimus.sol # real-FHE-library voting contract (compiles)
 ├── test/
 │   ├── helpers.ts                    # mock encryptor, local decrypt, publicDecrypt builder
 │   └── ConfidentialVoting.test.ts    # 16 tests
 ├── scripts/
-│   └── demo.ts                       # runnable end-to-end walkthrough
+│   ├── demo.ts                       # runnable mock end-to-end walkthrough
+│   ├── deploy-bnb97.mjs              # real 97 deployment (ethers, artifacts)
+│   ├── e2e-bnb97.mjs                 # real 97 flow with @primuslabs/fhetransform-sdk
+│   └── fork-smoke-bnb97.ts           # real-contract smoke test on a local 97 fork
 ├── primus/
-│   └── ConfidentialVoting.primus.sol # UNCOMPILED reference draft for real Primus
-├── hardhat.config.ts
+│   └── ConfidentialVoting.primus.sol # UNCOMPILED reference draft (new docs API)
+├── hardhat.config.ts                 # local (31337) + BNB Testnet 97 network
+├── hardhat.fork97.config.ts          # fork of live 97 state for smoke tests
 ├── package.json
 └── tsconfig.json
 ```
@@ -176,11 +260,19 @@ synq-confidential-voting/
 
 ### Moving this POC to real Primus (BNB Testnet 97)
 
+> Status: steps 1–4 are implemented in `contracts/primus/*`, `scripts/deploy-bnb97.mjs` and
+> `scripts/e2e-bnb97.mjs` (see section 0). Step 6–7 remain blocked on the external items in
+> section 0.
+
 1. **Get access to current packages.** The docs' package `@primuslabs/fhe-contracts` is not
    on public npm right now (`npm view` → 404); the starter template's alias
    `nc97-fhe-contracts@0.1.0` has the older API (`requestDecryption` callback style and a
-   stub `_verifySignatures` that returns `true`). Ask Primus for the current
-   `fhe-contracts` + `fhetransform-sdk` access before writing production code.
+   stub `_verifySignatures` that returns `true`). `ConfidentialVotingPrimus` deliberately does
+   **not** use those legacy decryption helpers: it calls the live 97 contracts directly for
+   `allowForDecryption` and `verifyPublicDecryptionEIP712KMSSignature` via `PrimusConfig97`.
+   The FHE ops it uses (`fheAdd`, `fheEq`, `fheIfThenElse`, `trivialEncrypt`,
+   `verifyAttestation`, `chargeFee`) were confirmed present in the deployed 97 FHEExecutor
+   implementation bytecode and exercised on a 97 fork.
 2. **Pick a supported network.** Hosted SDK encryption/decryption is supported on BNB Mainnet
    (56), BNB Testnet (97), and local (31337). Sepolia (11155111) is contract-only for
    FHETransform, so the full flow cannot be demoed there.

@@ -6,19 +6,28 @@
   "scripts": {
     "compile": "hardhat compile",
     "test": "hardhat test",
-    "demo": "hardhat run scripts/demo.ts"
+    "demo": "hardhat run scripts/demo.ts",
+    "deploy:bnb97": "hardhat compile && node scripts/deploy-bnb97.mjs",
+    "e2e:bnb97": "node scripts/e2e-bnb97.mjs",
+    "smoke:fork97": "hardhat --config hardhat.fork97.config.ts run scripts/fork-smoke-bnb97.ts"
   },
   "devDependencies": {
     "@nomicfoundation/hardhat-chai-matchers": "^2.1.0",
     "@nomicfoundation/hardhat-ethers": "^3.1.0",
     "@nomicfoundation/hardhat-network-helpers": "^1.1.0",
+    "@primuslabs/fhe-contracts": "npm:nc97-fhe-contracts@^0.1.0",
     "@types/chai": "^4.3.20",
     "@types/mocha": "^10.0.10",
     "@types/node": "^20.19.17",
     "chai": "^4.5.0",
+    "dotenv": "^18.0.10",
     "ethers": "^6.15.0",
     "hardhat": "^2.26.0",
+    "hardhat-deploy": "^0.12.4",
     "ts-node": "^10.9.2",
     "typescript": "^5.8.3"
+  },
+  "dependencies": {
+    "@primuslabs/fhetransform-sdk": "^0.4.7"
   }
 }

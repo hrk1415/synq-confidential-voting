@@ -5,6 +5,17 @@ import { ethers } from "ethers";
 import CreateDisputeForm, { type CreateDisputeInput } from "./CreateDisputeForm";
 import DisputeCard from "./DisputeCard";
 import {
+  FilePlusIcon,
+  HelpCircleIcon,
+  LockIcon,
+  RefreshIcon,
+  ScaleIcon,
+  SearchIcon,
+  SparklesIcon,
+  UserIcon,
+  WalletIcon,
+} from "./icons";
+import {
   CHAIN_ID,
   CONTRACT_ADDRESS,
   EXPLORER_URL,
@@ -22,13 +33,12 @@ import {
 
 type Eth = NonNullable<Window["ethereum"]>;
 
-const phaseText: Record<string, string> = {
-  commit: "Committing",
-  reveal: "Revealing",
-  finalize: "Awaiting finalize",
-  finalized: "Finalized",
-  cancelled: "Cancelled",
-};
+const NAV_ITEMS = [
+  { id: "disputes", label: "Disputes", href: "#disputes", Icon: ScaleIcon },
+  { id: "create", label: "Open a dispute", href: "#create", Icon: FilePlusIcon },
+  { id: "how", label: "How it works", href: "#how", Icon: HelpCircleIcon },
+  { id: "ai", label: "AI briefing", href: "#ai", Icon: SparklesIcon },
+] as const;
 
 async function switchToBnbTestnet(eth: Eth) {
   try {
@@ -70,6 +80,7 @@ export default function VotingApp() {
   const [chainNow, setChainNow] = useState<number>(() => Math.floor(Date.now() / 1000));
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
+  const [activeNav, setActiveNav] = useState<string>("disputes");
 
   const [account, setAccount] = useState("");
   const [signer, setSigner] = useState<ethers.Signer | null>(null);
@@ -272,14 +283,66 @@ export default function VotingApp() {
   const finalizedCount = disputes.filter((d) => d.finalized).length;
 
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <div className="topbar-inner">
-          <div className="brand">
-            <div className="brand-mark">S</div>
-            <div className="brand-text">
-              <b>Synq</b>
-              <span>Sealed Dispute Voting</span>
+    <div className="app-shell" id="top">
+      <aside className="rail" aria-label="Primary">
+        <div className="rail-top">
+          <a href="#top" className="rail-logo" aria-label="Synq home" title="Synq">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/synq-logo.png" alt="Synq" width={44} height={44} />
+          </a>
+          <nav className="rail-nav" aria-label="Sections">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.Icon;
+              return (
+                <a
+                  key={item.id}
+                  href={item.href}
+                  title={item.label}
+                  aria-label={item.label}
+                  aria-current={activeNav === item.id ? "true" : undefined}
+                  className={`rail-link ${activeNav === item.id ? "active" : ""}`}
+                  onClick={() => setActiveNav(item.id)}
+                >
+                  <Icon size={22} />
+                </a>
+              );
+            })}
+          </nav>
+        </div>
+        <div className="rail-bottom">
+          {account ? (
+            <button
+              type="button"
+              className="rail-avatar"
+              title={account}
+              aria-label={`Connected wallet ${shortAddr(account)}`}
+              onClick={connect}
+            >
+              {account.slice(2, 3)}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="rail-avatar rail-avatar-off"
+              title="Connect wallet"
+              aria-label="Connect wallet"
+              onClick={connect}
+              disabled={walletBusy}
+            >
+              <UserIcon size={20} />
+            </button>
+          )}
+        </div>
+      </aside>
+
+      <div className="content">
+        <header className="app-header">
+          <div className="header-title">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img className="header-logo" src="/synq-logo.png" alt="Synq" width={40} height={40} />
+            <div>
+              <h1 className="page-title">Sealed Dispute Voting</h1>
+              <p className="header-sub">Private jury votes · verifiable on-chain outcomes</p>
             </div>
           </div>
           <div className="top-actions">
@@ -299,222 +362,234 @@ export default function VotingApp() {
                   <span className="mono">{shortAddr(account, 4)}</span>
                 </div>
               ) : (
-                <button className="btn btn-warn btn-small" onClick={connect} disabled={walletBusy}>
+                <button className="btn btn-primary btn-small" onClick={connect} disabled={walletBusy}>
+                  <WalletIcon size={16} />
                   Switch to chain 97
                 </button>
               )
             ) : (
-              <button className="btn btn-primary btn-small" onClick={connect} disabled={walletBusy}>
+              <button className="btn btn-primary" onClick={connect} disabled={walletBusy}>
+                <WalletIcon size={17} />
                 {walletBusy ? "Connecting…" : "Connect Wallet"}
               </button>
             )}
           </div>
-        </div>
-      </header>
+        </header>
 
-      <main className="page">
-        <section className="hero">
-          <div className="hero-copy">
-            <span className="eyebrow">SYNQ · DISPUTE RESOLUTION POC</span>
-            <h1>
-              Sealed jury votes.
-              <br />
-              <span className="gradient-text">Verifiable on-chain outcome.</span>
-            </h1>
-            <p className="hero-sub">
-              Jurors commit a hidden choice, reveal it after the deadline, and the contract tallies
-              the result automatically. Strict plurality wins — ties fall back to Split. Live on BNB
-              Smart Chain Testnet.
-            </p>
-            <div className="hero-actions">
-              <a href="#create" className="btn btn-primary">
-                Open a dispute
-              </a>
-              <a href="#disputes" className="btn btn-ghost">
-                View live disputes
-              </a>
+        <main className="page">
+          <section className="hero">
+            <div className="hero-copy">
+              <span className="eyebrow">SYNQ · DISPUTE RESOLUTION POC</span>
+              <h2>
+                Sealed jury votes.
+                <br />
+                <span className="gradient-text">Verifiable on-chain outcome.</span>
+              </h2>
+              <p className="hero-sub">
+                Jurors commit a hidden choice, reveal it after the deadline, and the contract tallies
+                the result automatically. Strict plurality wins — ties fall back to Split. Live on BNB
+                Smart Chain Testnet.
+              </p>
+              <div className="hero-actions">
+                <a href="#create" className="btn btn-primary">
+                  Open a dispute
+                </a>
+                <a href="#disputes" className="btn btn-ghost">
+                  View live disputes
+                </a>
+              </div>
+              <div className="contract-line">
+                <span className="muted small">Contract</span>
+                <a
+                  className="mono small"
+                  href={explorerAddress(CONTRACT_ADDRESS)}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {shortAddr(CONTRACT_ADDRESS, 6)} ↗
+                </a>
+              </div>
             </div>
-            <div className="contract-line">
-              <span className="muted small">Contract</span>
-              <a
-                className="mono small"
-                href={explorerAddress(CONTRACT_ADDRESS)}
-                target="_blank"
-                rel="noreferrer"
+
+            <div className="hero-panel">
+              <div className="stat-grid">
+                <div className="stat-card">
+                  <span className="stat-num">{totalDisputes}</span>
+                  <span className="stat-label">Disputes on-chain</span>
+                </div>
+                <div className="stat-card">
+                  <span className="stat-num">{activeCount}</span>
+                  <span className="stat-label">Active now</span>
+                </div>
+                <div className="stat-card">
+                  <span className="stat-num">{finalizedCount}</span>
+                  <span className="stat-label">Finalized</span>
+                </div>
+              </div>
+              <div className="flow-card">
+                <div className="flow-step">
+                  <span className="flow-num">1</span>
+                  <div>
+                    <b>Commit</b>
+                    <p className="muted small">Juror submits hash(dispute, juror, choice, salt).</p>
+                  </div>
+                </div>
+                <div className="flow-arrow">→</div>
+                <div className="flow-step">
+                  <span className="flow-num">2</span>
+                  <div>
+                    <b>Reveal</b>
+                    <p className="muted small">After deadline, choice + salt are verified on-chain.</p>
+                  </div>
+                </div>
+                <div className="flow-arrow">→</div>
+                <div className="flow-step">
+                  <span className="flow-num">3</span>
+                  <div>
+                    <b>Finalize</b>
+                    <p className="muted small">Strict plurality wins; tie → Split. No admin needed.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section id="disputes" className="section">
+            <div className="section-head">
+              <div>
+                <span className="section-kicker">LIVE ON-CHAIN</span>
+                <h2>Disputes</h2>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-small"
+                onClick={() => refresh(false)}
+                disabled={loading}
               >
-                {shortAddr(CONTRACT_ADDRESS, 6)} ↗
-              </a>
+                <RefreshIcon size={15} />
+                Refresh
+              </button>
             </div>
-          </div>
 
-          <div className="hero-panel">
-            <div className="stat-grid">
-              <div className="stat-card">
-                <span className="stat-num">{totalDisputes}</span>
-                <span className="stat-label">Disputes on-chain</span>
+            {loadError ? (
+              <div className="alert alert-error">
+                Could not read the contract: {loadError}. Check RPC connectivity and refresh.
               </div>
-              <div className="stat-card">
-                <span className="stat-num">{activeCount}</span>
-                <span className="stat-label">Active now</span>
+            ) : null}
+
+            {loading ? (
+              <div className="empty-state">
+                <span className="spinner" />
+                <p className="muted">Loading disputes from BNB Testnet 97…</p>
               </div>
-              <div className="stat-card">
-                <span className="stat-num">{finalizedCount}</span>
-                <span className="stat-label">Finalized</span>
+            ) : disputes.length === 0 ? (
+              <div className="empty-state">
+                <b>No disputes yet</b>
+                <p className="muted small">
+                  Open the first sealed dispute below and share it with your jury.
+                </p>
+              </div>
+            ) : (
+              <div className="dispute-list">
+                {disputes.map((d) => (
+                  <DisputeCard
+                    key={d.id}
+                    dispute={d}
+                    chainNow={chainNow}
+                    account={account}
+                    signer={signer}
+                    readContract={readContract}
+                    onConnect={connect}
+                    onRefresh={() => refresh(true)}
+                    onNotify={notify}
+                    anchorId={d.id === disputes[0]?.id ? "ai" : undefined}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section id="create" className="section">
+            <CreateDisputeForm
+              account={account}
+              walletReady={!!signer}
+              busy={creating}
+              onCreate={handleCreate}
+              notify={notify}
+            />
+          </section>
+
+          <section id="how" className="section how-section">
+            <div className="section-head">
+              <div>
+                <span className="section-kicker">HOW IT WORKS</span>
+                <h2>Sealed voting, step by step</h2>
               </div>
             </div>
-            <div className="flow-card">
-              <div className="flow-step">
-                <span className="flow-num">1</span>
-                <div>
-                  <b>Commit</b>
-                  <p className="muted small">Juror submits hash(dispute, juror, choice, salt).</p>
-                </div>
+            <div className="how-grid">
+              <div className="how-card">
+                <span className="how-icon">
+                  <LockIcon size={19} />
+                </span>
+                <h4>Sealed choice</h4>
+                <p className="muted small">
+                  During the commit phase, only <span className="mono">keccak256(disputeId, juror,
+                  choice, salt)</span> is stored. The choice cannot be read on-chain, and the salt
+                  stays in the juror&apos;s browser.
+                </p>
               </div>
-              <div className="flow-arrow">→</div>
-              <div className="flow-step">
-                <span className="flow-num">2</span>
-                <div>
-                  <b>Reveal</b>
-                  <p className="muted small">After deadline, choice + salt are verified on-chain.</p>
-                </div>
+              <div className="how-card">
+                <span className="how-icon">
+                  <SearchIcon size={19} />
+                </span>
+                <h4>On-chain reveal</h4>
+                <p className="muted small">
+                  Once the commit deadline passes, each juror reveals their choice + salt. The
+                  contract recomputes the hash and only accepts it if it matches the original
+                  commitment.
+                </p>
               </div>
-              <div className="flow-arrow">→</div>
-              <div className="flow-step">
-                <span className="flow-num">3</span>
-                <div>
-                  <b>Finalize</b>
-                  <p className="muted small">Strict plurality wins; tie → Split. No admin needed.</p>
-                </div>
+              <div className="how-card">
+                <span className="how-icon">
+                  <ScaleIcon size={19} />
+                </span>
+                <h4>Automatic outcome</h4>
+                <p className="muted small">
+                  With quorum revealed and the reveal window closed, anyone can finalize. Strict
+                  plurality gives Release or Refund; every tie falls back to Split. No admin
+                  discretion.
+                </p>
+              </div>
+              <div className="how-card">
+                <span className="how-icon">
+                  <SparklesIcon size={19} />
+                </span>
+                <h4>AI briefing</h4>
+                <p className="muted small">
+                  Groq generates a neutral explanation of any dispute from public on-chain data only —
+                  never from secret choices or salts.
+                </p>
               </div>
             </div>
-          </div>
-        </section>
+            <p className="muted tiny footnote">
+              Presentation POC: sealed commit-reveal voting on BNB Smart Chain Testnet (chain 97).
+              Individual choices become public at reveal time; only aggregate tallies drive the
+              outcome. FHE-based confidential voting (Primus FHETransform) is kept in{" "}
+              <span className="mono">contracts/primus</span> as a future-ready path.
+            </p>
+          </section>
+        </main>
 
-        <section id="disputes" className="section">
-          <div className="section-head">
-            <div>
-              <span className="section-kicker">LIVE ON-CHAIN</span>
-              <h2>Disputes</h2>
-            </div>
-            <button
-              type="button"
-              className="btn btn-ghost btn-small"
-              onClick={() => refresh(false)}
-              disabled={loading}
-            >
-              ↻ Refresh
-            </button>
-          </div>
-
-          {loadError ? (
-            <div className="alert alert-error">
-              Could not read the contract: {loadError}. Check RPC connectivity and refresh.
-            </div>
-          ) : null}
-
-          {loading ? (
-            <div className="empty-state">
-              <span className="spinner" />
-              <p className="muted">Loading disputes from BNB Testnet 97…</p>
-            </div>
-          ) : disputes.length === 0 ? (
-            <div className="empty-state">
-              <b>No disputes yet</b>
-              <p className="muted small">
-                Open the first sealed dispute below and share it with your jury.
-              </p>
-            </div>
-          ) : (
-            <div className="dispute-list">
-              {disputes.map((d) => (
-                <DisputeCard
-                  key={d.id}
-                  dispute={d}
-                  chainNow={chainNow}
-                  account={account}
-                  signer={signer}
-                  readContract={readContract}
-                  onConnect={connect}
-                  onRefresh={() => refresh(true)}
-                  onNotify={notify}
-                />
-              ))}
-            </div>
-          )}
-        </section>
-
-        <section id="create" className="section">
-          <CreateDisputeForm
-            account={account}
-            walletReady={!!signer}
-            busy={creating}
-            onCreate={handleCreate}
-            notify={notify}
-          />
-        </section>
-
-        <section id="how" className="section how-section">
-          <div className="section-head">
-            <div>
-              <span className="section-kicker">HOW IT WORKS</span>
-              <h2>Sealed voting, step by step</h2>
-            </div>
-          </div>
-          <div className="how-grid">
-            <div className="how-card">
-              <span className="how-icon">🔒</span>
-              <h4>Sealed choice</h4>
-              <p className="muted small">
-                During the commit phase, only <span className="mono">keccak256(disputeId, juror,
-                choice, salt)</span> is stored. The choice cannot be read on-chain, and the salt
-                stays in the juror&apos;s browser.
-              </p>
-            </div>
-            <div className="how-card">
-              <span className="how-icon">🔎</span>
-              <h4>On-chain reveal</h4>
-              <p className="muted small">
-                Once the commit deadline passes, each juror reveals their choice + salt. The
-                contract recomputes the hash and only accepts it if it matches the original
-                commitment.
-              </p>
-            </div>
-            <div className="how-card">
-              <span className="how-icon">⚖️</span>
-              <h4>Automatic outcome</h4>
-              <p className="muted small">
-                With quorum revealed and the reveal window closed, anyone can finalize. Strict
-                plurality gives Release or Refund; every tie falls back to Split. No admin
-                discretion.
-              </p>
-            </div>
-            <div className="how-card">
-              <span className="how-icon">✦</span>
-              <h4>AI briefing</h4>
-              <p className="muted small">
-                Groq generates a neutral explanation of any dispute from public on-chain data only —
-                never from secret choices or salts.
-              </p>
-            </div>
-          </div>
-          <p className="muted tiny footnote">
-            Presentation POC: sealed commit-reveal voting on BNB Smart Chain Testnet (chain 97).
-            Individual choices become public at reveal time; only aggregate tallies drive the
-            outcome. FHE-based confidential voting (Primus FHETransform) is kept in{" "}
-            <span className="mono">contracts/primus</span> as a future-ready path.
-          </p>
-        </section>
-      </main>
-
-      <footer className="footer">
-        <span>Synq Confidential Voting POC</span>
-        <span className="muted">·</span>
-        <span className="muted">BNB Smart Chain Testnet 97</span>
-        <span className="muted">·</span>
-        <a href={explorerAddress(CONTRACT_ADDRESS)} target="_blank" rel="noreferrer">
-          {shortAddr(CONTRACT_ADDRESS, 6)} ↗
-        </a>
-      </footer>
+        <footer className="footer">
+          <span>Synq Confidential Voting POC</span>
+          <span className="muted">·</span>
+          <span className="muted">BNB Smart Chain Testnet 97</span>
+          <span className="muted">·</span>
+          <a href={explorerAddress(CONTRACT_ADDRESS)} target="_blank" rel="noreferrer">
+            {shortAddr(CONTRACT_ADDRESS, 6)} ↗
+          </a>
+        </footer>
+      </div>
 
       {toast ? (
         <div className={`toast toast-${toast.kind}`} role="status">

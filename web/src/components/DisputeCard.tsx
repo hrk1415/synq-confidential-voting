@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ethers, type ContractTransactionResponse } from "ethers";
 import AiExplainer from "./AiExplainer";
+import { LockIcon } from "./icons";
 import {
   CHOICES,
   CONTRACT_ADDRESS,
@@ -32,6 +33,7 @@ type Props = {
   onConnect: () => void;
   onRefresh: () => Promise<void>;
   onNotify: (kind: ToastKind, message: string) => void;
+  anchorId?: string;
 };
 
 const PHASE_LABEL: Record<string, string> = {
@@ -59,6 +61,7 @@ export default function DisputeCard({
   onConnect,
   onRefresh,
   onNotify,
+  anchorId,
 }: Props) {
   const [ballot, setBallot] = useState<Ballot | null>(null);
   const [ballotLoaded, setBallotLoaded] = useState(false);
@@ -450,7 +453,9 @@ export default function DisputeCard({
             </div>
           ) : (
             <div className="tally-sealed">
-              <span className="lock-icon">🔒</span>
+              <span className="lock-icon">
+                <LockIcon size={20} />
+              </span>
               <div>
                 <b>Tallies are sealed</b>
                 <p className="muted small">
@@ -730,7 +735,9 @@ export default function DisputeCard({
           </div>
 
           {/* AI explainer */}
-          <AiExplainer dispute={dispute} phase={phase} chainNow={chainNow} />
+          <div id={anchorId} className="ai-anchor">
+            <AiExplainer dispute={dispute} phase={phase} chainNow={chainNow} />
+          </div>
         </section>
       </div>
     </article>

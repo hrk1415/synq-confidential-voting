@@ -39,7 +39,7 @@
 | Sealed voting contract | `contracts/ConfidentialVotingSealed.sol` | Two-phase commit-reveal: `createDispute` → `commitVote` (hash only) → `revealVote` (choice+salt verified) → `finalize` (strict plurality; ties → Split); `cancelDispute` if quorum not met after reveal deadline |
 | Contract tests | `test/ConfidentialVotingSealed.test.ts` | 14 tests (commitments, phase windows, invalid reveals, all outcomes/ties, quorum/cancel) — total suite 30 passing with the earlier mock tests |
 | Deploy / e2e scripts | `scripts/deploy-sealed-bnb97.mjs`, `scripts/e2e-sealed-bnb97.mjs` | Live deploy + full create → commit×3 → reveal×3 → finalize flow on chain 97 |
-| Web app (Vercel-ready) | `web/` (Next.js 16 App Router, React 19, ethers v6) | Wallet connect, live dispute dashboard, create form, per-juror commit/reveal actions, countdowns, tally bars, outcome banner, BscScan links |
+| Web app (Vercel-ready) | `web/` (Next.js 16 App Router, React 19, ethers v6) | Wallet connect, live dispute dashboard, create form, per-juror commit/reveal actions, countdowns, tally bars, outcome banner, BscScan links. UI/UX mirrors `https://synqaii.vercel.app/`: monochrome near-black surfaces, left icon rail, white primary buttons, pixel `Press Start 2P` headings + `Inter` body (both self-hosted in `web/src/app/fonts`) |
 | AI dispute briefing | `web/src/app/api/explain/route.ts` | Server-side Groq API call (`/api/explain`) with model fallback; receives only public on-chain fields; Bangla/English output |
 
 ### How the contract works

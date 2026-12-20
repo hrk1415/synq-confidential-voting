@@ -27,8 +27,8 @@ const DEPLOYMENT_PATH = path.resolve("deployments/bnb97.json");
 const JURORS_PATH = path.resolve("deployments/bnb97.jurors.local.json");
 const RESULT_PATH = path.resolve("deployments/bnb97.e2e.json");
 
-const JUROR_FUNDING = ethers.parseEther("0.002"); // enough for vote fee (<=0.000936) + gas
-const CREATE_DISPUTE_FEE = ethers.parseEther("0.0001"); // trivialEncrypt is free, tiny credit is harmless
+const JUROR_FUNDING = ethers.parseEther("0.0012"); // enough for vote fee (<=0.000936) + gas
+const CREATE_DISPUTE_FEE = ethers.parseEther("0.00001"); // trivialEncrypt is free, tiny credit is harmless
 const JUROR_CHOICES = [1, 1, 0]; // Refund, Refund, ReleaseToFreelancer -> expect RefundClient (1,2,0)
 const QUORUM = 2;
 
@@ -87,7 +87,7 @@ async function main() {
   console.log("Jurors:         ", jurors.join(", "));
 
   // Needed: 3 x JUROR_FUNDING + admin gas + createDispute fee + buffer
-  const needed = JUROR_FUNDING * BigInt(jurors.length) + ethers.parseEther("0.002");
+  const needed = JUROR_FUNDING * BigInt(jurors.length) + ethers.parseEther("0.0005");
   if (adminBalance < needed) {
     throw new Error(
       `Admin ${admin} balance ${ethers.formatEther(adminBalance)} tBNB is below the ~${ethers.formatEther(needed)} tBNB needed. ` +

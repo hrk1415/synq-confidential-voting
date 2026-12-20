@@ -1,0 +1,23 @@
+{
+  "chainId": 97,
+  "contract": "0x7139b86490ff9288417BBbc3eeE451E25b742445",
+  "disputeId": "0",
+  "createTx": "0x22e3b73b322ba939726d500cf42f202eab486e31fee85a6d87732be30b0cbaf8",
+  "closeTx": "0xa9033444150cbf1f45ad809ea0f93254ccf3a6e38a8611b932170bccc4c00629",
+  "tallyHandles": [
+    "0x893cf3ef4f53832c180fb7d26c98c48fd5b5d1fa0000000008e9ec2408100321",
+    "0x893cf3ef4f53832c180fb7d26c98c48fd5b5d1fa0000000008e9ec2408100321",
+    "0x893cf3ef4f53832c180fb7d26c98c48fd5b5d1fa0000000008e9ec2408100321"
+  ],
+  "aclPublicBeforeClose": [
+    false,
+    false,
+    false
+  ],
+  "aclPublicAfterClose": [
+    true,
+    true,
+    true
+  ],
+  "timestamp": "2026-12-20T08:51:51.110Z"
+}

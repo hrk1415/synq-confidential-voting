@@ -1,0 +1,16 @@
+{
+  "chainId": 97,
+  "network": "bnb-testnet",
+  "contract": "ConfidentialVotingPrimus",
+  "address": "0x7139b86490ff9288417BBbc3eeE451E25b742445",
+  "admin": "0x72e4F828bf4b08Fac447568aA1E3166228cC2b78",
+  "deployer": "0x72e4F828bf4b08Fac447568aA1E3166228cC2b78",
+  "deployTxHash": "0xda2892aa6ec3c001859138b26582ba71c7e80f61ab5197e80c85fa70f84733cf",
+  "blockNumber": 149547968,
+  "deployedAt": "2026-12-20T08:51:02.000Z",
+  "systemContracts": {
+    "acl": "0x73d8e6Aa72DFD64ADcdF388411A6EE3F3CFa98B5",
+    "fheExecutor": "0xfA1f2CF8B46BA9D0FCa7b6AD484dc69E4A0E1ceb",
+    "decryption": "0x979A0Ccee4546dCDd0234db28cFf1A06DE2eb4d7"
+  }
+}

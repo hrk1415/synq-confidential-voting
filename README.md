@@ -16,13 +16,17 @@
 
 > **বাংলা:** আসল Primus SDK (`@primuslabs/fhetransform-sdk@0.4.7`) আর BNB Testnet 97-এর আসল
 > on-chain system contracts (FHEExecutor / ACL / Decryption) দিয়ে `ConfidentialVotingPrimus`
-> লেখা ও compile করা হয়েছে, এবং fork-smoke টেস্টে আসল 97 state-এর বিরুদ্ধে যাচাই করা হয়েছে।
-> কিন্তু **আসল end-to-end (`vote` → `publicDecrypt` → `finalize`) এখনো হয়নি**, কারণ দুইটা
-> বাহ্যিক blocker: (১) Primus-এর testnet Jazz relayer-এর on-chain tx ফেল করছে (প্রথমে
-> insufficient funds, পরে `gas tip cap 1, minimum needed 100000000`), (২) আমাদের throwaway
-> deployer wallet-এ tBNB নেই। Nice-to-know: নতুন
-> `@primuslabs/fhe-contracts` npm-এ publish নেই, তাই `nc97-fhe-contracts@0.1.0` alias করে
-> আর 97-এ deployed real ABI-র সাথে মিলিয়ে `PrimusConfig97.sol` লেখা হয়েছে।
+> **লাইভ 97-এ deploy হয়েছে**: `0x7139b86490ff9288417BBbc3eeE451E25b742445`
+> (tx `0xda2892aa…33cf`, block `149547968`)। deployer `0x72e4…2b78`-এ 0.0005 tBNB ফান্ড
+> আসার পর deploy, live `createDispute` (dispute 0) আর live `closeVoting` — তিনটাই আসল
+> 97 contracts-এর বিরুদ্ধে সফল (নিচে tx সহ)। **কিন্তু আসল end-to-end (`vote` → `publicDecrypt`
+> → `finalize`) এখনো হয়নি**, কারণ দুইটা বাহ্যিক blocker: (১) Primus-এর testnet Jazz relayer
+> (gateway) এখনো unfunded — `encrypt` ও `publicDecrypt` দুটো endpoint-ই একই ভুল দেয়:
+> `insufficient funds for gas * price + value: balance 3050352595965`, তাই Jazz কোনো
+> inputProof বা decryption proof দিতে পারছে না; (২) deploy-এর পর deployer wallet-এ মাত্র
+> `0.000245 tBNB` আছে — ৩ জন juror fund + vote fees-এর জন্য আরও ~`0.004 tBNB` লাগবে।
+> Nice-to-know: নতুন `@primuslabs/fhe-contracts` npm-এ publish নেই, তাই `nc97-fhe-contracts@0.1.0`
+> alias করে আর 97-এ deployed real ABI-র সাথে মিলিয়ে `PrimusConfig97.sol` লেখা হয়েছে।
 
 ### What is implemented (real, not mock)
 
@@ -49,41 +53,75 @@ Run against block `149533963` with the real deployed FHEExecutor / ACL / Decrypt
 - `finalize` with a forged proof → reverts with `DeserializingDecryptionProofFail()`
   (`0x8d9c3069`) from the real Decryption contract.
 
-### Real SDK check (hosted Jazz testnet)
+### Live on BNB Testnet 97 (2026-12-20)
+
+Deployment (`deployments/bnb97.json`, public txs):
+
+| Item | Value |
+|---|---|
+| `ConfidentialVotingPrimus` | `0x7139b86490ff9288417BBbc3eeE451E25b742445` |
+| Admin / deployer | `0x72e4F828bf4b08Fac447568aA1E3166228cC2b78` |
+| Deploy tx | `0xda2892aa6ec3c001859138b26582ba71c7e80f61ab5197e80c85fa70f84733cf` (block 149547968, gas 1,957,857) |
+| Live `createDispute` tx | `0x22e3b73b322ba939726d500cf42f202eab486e31fee85a6d87732be30b0cbaf8` (block 149548068, disputeId 0, gas 405,976) |
+| Live `closeVoting` tx | `0xa9033444150cbf1f45ad809ea0f93254ccf3a6e38a8611b932170bccc4c00629` (gas 82,719) |
+| Tally handles (all equal encrypted 0) | `0x893cf3ef4f53832c180fb7d26c98c48fd5b5d1fa0000000008e9ec2408100321` ×3 |
+
+Live checks (real 97 system contracts, raw log in `deployments/bnb97.live-check.json`):
+
+- `voting.admin()`, `ACL_ADDRESS()`, `FHE_EXECUTOR_ADDRESS()`, `DECRYPTION_ADDRESS()` return the
+  expected real 97 addresses.
+- After `createDispute`: the two `trivialEncrypt` tallies produced equal handles;
+  `ACL.isAllowed(handle, voting) == true`; `ACL.isAllowedForDecryption(handle) == false`
+  before close.
+- After `closeVoting`: `ACL.isAllowedForDecryption(handle) == true` for all three tallies.
+
+This dispute 0 was created and closed without votes (only a live plumbing/ACL check on the
+real contracts; it has zero tallies). No real voter `inputProof`/`decryptionProof` could be
+obtained yet because of the Jazz relayer issue below.
+
+### Real SDK check (hosted Jazz testnet) — STILL BLOCKED
 
 `@primuslabs/fhetransform-sdk@0.4.7` is installed and its Node/WASM path works up to the
 hosted Jazz call: key URL fetch, TFHE ZK encryption locally, then `POST /v2/input-proof`
 (202, job queued). The job then fails while Primus' own relayer tries to send the on-chain
-proof-registration transaction:
+proof-registration transaction. Both SDK endpoints fail the same way against the live 97
+relayer balance (`3050352595965` wei):
 
 ```
-[06:58 UTC] Transaction failed: server returned an error response: error code -32000:
+[06:58 UTC] input-proof:  Transaction failed ... error code -32000:
             insufficient funds for gas * price + value: balance 3050352595965,
             tx cost 13082200000000, overshot 10031847404035
-
-[07:08 UTC] Transaction failed: server returned an error response: error code -32000:
+[07:08 UTC] input-proof:  Transaction failed ... error code -32000:
             transaction gas price below minimum: gas tip cap 1, minimum needed 100000000
+[08:51 UTC] input-proof:  Transaction failed ... error code -32000:
+            insufficient funds for gas * price + value: balance 3050352595965,
+            tx cost 13082200000000, overshot 10031847404035
+[08:52 UTC] public-decrypt: Transaction failed ... error code -32000:
+            insufficient funds for gas * price + value: balance 3050352595965,
+            tx cost 24540450000000, overshot 21490097404035
 ```
 
-So `encrypt` cannot currently return handles/inputProof on 97 — this is a Primus testnet
-infrastructure issue (relayer tx failing on-chain; no `VerifyProofRequest` logs on
-`0x2612…C4dec` in the last ~120k blocks, no ACL/Decryption logs in the last 60k blocks at the
-time of testing). Mainnet Jazz rejects chain 97 (`Must match Gateway chain ID 56; received
-97`), so there is no alternative endpoint.
+So `encrypt` cannot currently return handles/inputProof, and `publicDecrypt` cannot return
+cleartexts/decryptionProof on 97 — this is a Primus testnet infrastructure issue (relayer tx
+failing on-chain; no `VerifyProofRequest` logs on `0x2612…C4dec` in the last ~120k blocks, no
+ACL/Decryption logs in the last 60k blocks at the time of testing). Mainnet Jazz rejects chain
+97 (`Must match Gateway chain ID 56; received 97`), so there is no alternative endpoint.
 
 ### Blocker & how to finish
 
-1. **Primus Jazz testnet relayer must be funded / operational again** (contact Primus, or wait
-   for them to top it up). Without it no real `encrypt`/`publicDecrypt` proof on 97.
+1. **Primus Jazz testnet relayer must be funded / fixed** (contact Primus; its relayer tx
+   fails with insufficient funds on chain 97). Without it no real `encrypt`/`publicDecrypt`
+   proof on 97.
 2. **Fund the deployer** `0x72e4F828bf4b08Fac447568aA1E3166228cC2b78` (throwaway testnet-only
-   key in `.env`) with testnet tBNB via a BNB testnet faucet, e.g. ~0.05 tBNB (covers deploy
-   gas + `createDispute` + 3 × 0.002 tBNB juror funding + vote fees; a vote costs ≈ 0.000459
-   tBNB of FHE fees at current on-chain op prices).
+   key in `.env`) with ~`0.004 tBNB` more for the full e2e run (3 jurors × 0.0012 tBNB
+   funding + ~0.00001 createDispute + gas buffer; a vote costs ≈ 0.000459 tBNB of FHE fees,
+   SDK's conservative estimate is 0.000936 tBNB). Current balance: `0.0002453448 tBNB`
+   (after deploy + live createDispute + closeVoting).
 3. Then run:
    ```bash
-   npm run deploy:bnb97    # writes deployments/bnb97.json
    npm run e2e:bnb97       # real encrypt -> vote x3 -> close -> publicDecrypt -> finalize
    ```
+   (`npm run deploy:bnb97` is already done; only needed again for a fresh deployment.)
 
 ### On-chain fee notes (BNB Testnet 97, read live from FHEExecutor)
 
@@ -93,7 +131,8 @@ time of testing). Mainnet Jazz rejects chain 97 (`Must match Gateway chain ID 56
   `4.59e14 wei` = **0.000459 tBNB**. `sdk.estimateFheFee(addr, "vote", 97n)` returns a
   conservative `0.000936 tBNB`; overfunding stays as prepaid balance on the FHEExecutor.
 - `createDispute` only runs 2×`trivialEncrypt` (price 0), but `chargeFee` reverts on
-  `msg.value == 0`, so attach a tiny nonzero value (script uses 0.0001 tBNB).
+  `msg.value == 0` (live check reverted with `ZeroAmount()`), so attach a tiny nonzero value
+  (scripts use 0.00001–0.0001 tBNB).
 - `closeVoting` and `finalize` do no fee-bearing FHE ops, so they are plain (non-payable).
 
 ---

@@ -18,8 +18,9 @@
 > on-chain system contracts (FHEExecutor / ACL / Decryption) দিয়ে `ConfidentialVotingPrimus`
 > লেখা ও compile করা হয়েছে, এবং fork-smoke টেস্টে আসল 97 state-এর বিরুদ্ধে যাচাই করা হয়েছে।
 > কিন্তু **আসল end-to-end (`vote` → `publicDecrypt` → `finalize`) এখনো হয়নি**, কারণ দুইটা
-> বাহ্যিক blocker: (১) Primus-এর testnet Jazz relayer-এর tBNB শেষ (server error quote নিচে),
-> (২) আমাদের throwaway deployer wallet-এ tBNB নেই। Nice-to-know: নতুন
+> বাহ্যিক blocker: (১) Primus-এর testnet Jazz relayer-এর on-chain tx ফেল করছে (প্রথমে
+> insufficient funds, পরে `gas tip cap 1, minimum needed 100000000`), (২) আমাদের throwaway
+> deployer wallet-এ tBNB নেই। Nice-to-know: নতুন
 > `@primuslabs/fhe-contracts` npm-এ publish নেই, তাই `nc97-fhe-contracts@0.1.0` alias করে
 > আর 97-এ deployed real ABI-র সাথে মিলিয়ে `PrimusConfig97.sol` লেখা হয়েছে।
 
@@ -56,15 +57,19 @@ hosted Jazz call: key URL fetch, TFHE ZK encryption locally, then `POST /v2/inpu
 proof-registration transaction:
 
 ```
-Transaction failed: server returned an error response: error code -32000:
-insufficient funds for gas * price + value: balance 3050352595965,
-tx cost 13082200000000, overshot 10031847404035
+[06:58 UTC] Transaction failed: server returned an error response: error code -32000:
+            insufficient funds for gas * price + value: balance 3050352595965,
+            tx cost 13082200000000, overshot 10031847404035
+
+[07:08 UTC] Transaction failed: server returned an error response: error code -32000:
+            transaction gas price below minimum: gas tip cap 1, minimum needed 100000000
 ```
 
 So `encrypt` cannot currently return handles/inputProof on 97 — this is a Primus testnet
-infrastructure issue (no `VerifyProofRequest` logs on `0x2612…C4dec` in the last ~120k blocks,
-no ACL/Decryption logs in the last 60k blocks at the time of testing). Mainnet Jazz rejects
-chain 97 (`Must match Gateway chain ID 56; received 97`), so there is no alternative endpoint.
+infrastructure issue (relayer tx failing on-chain; no `VerifyProofRequest` logs on
+`0x2612…C4dec` in the last ~120k blocks, no ACL/Decryption logs in the last 60k blocks at the
+time of testing). Mainnet Jazz rejects chain 97 (`Must match Gateway chain ID 56; received
+97`), so there is no alternative endpoint.
 
 ### Blocker & how to finish
 

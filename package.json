@@ -2,14 +2,19 @@
   "name": "synq-confidential-voting-poc",
   "version": "1.0.0",
   "private": true,
-  "description": "Standalone POC: encrypted dispute voting + ACL for Synq (Primus FHETransform-style contracts, local mock FHE backend)",
+  "description": "Synq dispute voting: sealed commit-reveal presentation build (BNB Testnet 97 + Next.js) plus FHE voting POC and Primus integration",
   "scripts": {
     "compile": "hardhat compile",
     "test": "hardhat test",
     "demo": "hardhat run scripts/demo.ts",
     "deploy:bnb97": "hardhat compile && node scripts/deploy-bnb97.mjs",
     "e2e:bnb97": "node scripts/e2e-bnb97.mjs",
-    "smoke:fork97": "hardhat --config hardhat.fork97.config.ts run scripts/fork-smoke-bnb97.ts"
+    "smoke:fork97": "hardhat --config hardhat.fork97.config.ts run scripts/fork-smoke-bnb97.ts",
+    "deploy:sealed:bnb97": "hardhat compile && node scripts/deploy-sealed-bnb97.mjs",
+    "e2e:sealed:bnb97": "node scripts/e2e-sealed-bnb97.mjs",
+    "test:sealed": "hardhat test test/ConfidentialVotingSealed.test.ts",
+    "web:dev": "npm --prefix web run dev",
+    "web:build": "npm --prefix web run build"
   },
   "devDependencies": {
     "@nomicfoundation/hardhat-chai-matchers": "^2.1.0",

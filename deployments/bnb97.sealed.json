@@ -1,0 +1,11 @@
+{
+  "chainId": 97,
+  "network": "bnb-testnet",
+  "contract": "ConfidentialVotingSealed",
+  "address": "0x46d23ebEC1153B0905401e9a7e45B9be44301C0d",
+  "admin": "0x72e4F828bf4b08Fac447568aA1E3166228cC2b78",
+  "deployer": "0x72e4F828bf4b08Fac447568aA1E3166228cC2b78",
+  "deployTxHash": "0xe6b453b83767824ecbe74692b25f93b20abfab8de8c52def3c803e19360b3235",
+  "blockNumber": 149549976,
+  "deployedAt": "2026-12-20T09:06:07.000Z"
+}

@@ -1,18 +1,137 @@
 # Synq — Confidential Dispute Voting + ACL (Standalone POC)
 
-> **বাংলা সারসংক্ষেপ:** এটি Synq-এর dispute resolution-এর জন্য একটা স্ট্যান্ডঅ্যালোন Hardhat POC।
-> জুরি/কমিটির ভোটের **choice এনক্রিপ্টেড অবস্থায়** কন্ট্রাক্টে যায়, টালি FHE অপারেশন
-> (`eq` → `select` → `add`) দিয়ে এনক্রিপ্টেড অবস্থাতেই হিসাব হয়, আর ACL ঠিক করে কে কোন
-> handle **ব্যবহার** করতে পারবে বনাম কে **ডিক্রিপ্ট** করতে পারবে। ভোট শেষ হলে শুধু তিনটা
-> aggregate tally handle publicly decryptable করা হয়; KMS-স্টাইল সাইন করা cleartext + proof
-> `checkSignatures` দিয়ে on-chain যাচাই করে বিজয়ী ঠিক হয়। এখানে FHE ব্যাকএন্ড হিসেবে
-> **লোকাল মক** (`MockFHEVM`) ব্যবহার করা হয়েছে — আসল Primus টুলকিট নয় — তাই এটা ডেমো/POC,
-> প্রোডাকশনের জন্য নয়। আসল Primus-এ নেওয়ার ধাপ নিচে দেওয়া আছে। ১৬টা টেস্ট পাস করে এবং
-> `npm run demo` পুরো ফ্লো প্রিন্ট করে।
+> **বাংলা সারসংক্ষেপ:** প্রেজেন্টেশনের জন্য **live, fully functional** build এখন BNB Testnet 97-এ
+> চালু: **Commit-Reveal sealed voting** (`ConfidentialVotingSealed`) + **Next.js UI** (Vercel-ready) +
+> **Groq AI dispute briefing**। জুরিরা আগে শুধু commitment hash জমা দেয় (choice গোপন), deadline-এর
+> পর choice + salt reveal করে, contract on-chain যাচাই করে tally করে, strict plurality-তে outcome
+> ঠিক করে (tie হলে Split), quorum না হলে creator cancel করতে পারে। Live e2e সফল হয়েছে (dispute 0:
+> RefundClient, tallies 1-2-0)। বিস্তারিত section 0A-তে।
+>
+> এর নিচে আগের Hardhat mock POC (FHE সিমুলেশন — `MockFHEVM`, ১৬টা টেস্ট) এবং আসল Primus
+> `@primuslabs/fhetransform-sdk` integration (`contracts/primus`) ডকুমেন্ট করা আছে; Primus-এর
+> testnet Jazz relayer unfunded থাকায় real FHE `vote`/`publicDecrypt` এখনো blocker-এ (section 0B)।
 
 ---
 
-## 0. Real Primus integration on BNB Testnet 97 — current status
+## 0A. Presentation build — Sealed Voting (live, fully functional on BNB Testnet 97)
+
+> **বাংলা:** এটি সেই build যেটা এখনই live দেখানো যাবে। Primus/Jazz relayer-এর উপর কোনো নির্ভরতা
+> নেই; শুধু BNB Testnet 97 + wallet + (optional AI-র জন্য) Groq API key লাগে।
+
+### Live deployment & proven e2e
+
+| Item | Value |
+|---|---|
+| `ConfidentialVotingSealed` | `0x46d23ebEC1153B0905401e9a7e45B9be44301C0d` |
+| Deploy tx | `0xe6b453b83767824ecbe74692b25f93b20abfab8de8c52def3c803e19360b3235` (block 149549976) |
+| e2e dispute | dispute #0 (`deployments/bnb97.sealed.e2e.json`) |
+| `createDispute` tx | `0x5a8c7c3b21de83a2ca2a3c128c5287a2dee4d33308dd66cb9b9e9a4c7a255bee` |
+| 3 juror commits (hidden) | `0x85f0d054…0c71`, `0x15ce4aec…b471`, `0x8cc844a6…441c` |
+| 3 juror reveals | `0x581701f9…e69b`, `0xff179efa…ee02`, `0x361bd1c7…1b8f` |
+| `finalize` tx | `0x55a49be4c336952e8244bb966cfcb6f33bdfb37241a06da91bfeacce82de5d1` |
+| Result | choices `[Release, Refund, Refund]` → tallies `1, 2, 0` → **RefundClient** ✅ |
+| Deployment files | `deployments/bnb97.sealed.json`, `deployments/bnb97.sealed.e2e.json` (throwaway juror keys in gitignored `bnb97.sealed.jurors.local.json`) |
+
+### What is implemented
+
+| Piece | Path | What it does |
+|---|---|---|
+| Sealed voting contract | `contracts/ConfidentialVotingSealed.sol` | Two-phase commit-reveal: `createDispute` → `commitVote` (hash only) → `revealVote` (choice+salt verified) → `finalize` (strict plurality; ties → Split); `cancelDispute` if quorum not met after reveal deadline |
+| Contract tests | `test/ConfidentialVotingSealed.test.ts` | 14 tests (commitments, phase windows, invalid reveals, all outcomes/ties, quorum/cancel) — total suite 30 passing with the earlier mock tests |
+| Deploy / e2e scripts | `scripts/deploy-sealed-bnb97.mjs`, `scripts/e2e-sealed-bnb97.mjs` | Live deploy + full create → commit×3 → reveal×3 → finalize flow on chain 97 |
+| Web app (Vercel-ready) | `web/` (Next.js 16 App Router, React 19, ethers v6) | Wallet connect, live dispute dashboard, create form, per-juror commit/reveal actions, countdowns, tally bars, outcome banner, BscScan links |
+| AI dispute briefing | `web/src/app/api/explain/route.ts` | Server-side Groq API call (`/api/explain`) with model fallback; receives only public on-chain fields; Bangla/English output |
+
+### How the contract works
+
+- Choices: `0 = Release to Freelancer`, `1 = Refund Client`, `2 = Split`.
+- Outcomes: `0 = None`, `1 = Release to Freelancer`, `2 = Refund Client`, `3 = Split`.
+- **Commit phase** (`now < commitDeadline`): whitelisted juror submits
+  `keccak256(abi.encode(disputeId, juror, choice, salt))`. Only the hash is stored; the choice is not
+  derivable from it. One commitment per juror.
+- **Reveal phase** (`commitDeadline <= now <= revealDeadline`): juror submits `choice + salt`; contract
+  recomputes the hash and accepts only an exact match. Tallies increment as votes are revealed.
+- **Finalize** (anyone, after `revealDeadline`): requires `revealCount >= quorum`. Strict plurality wins;
+  any tie (including a 3-way tie) falls back to **Split**.
+- **Cancel** (creator, after `revealDeadline`): allowed only when quorum was not met.
+- The browser stores each juror's `choice + salt` in `localStorage` keyed by dispute + juror address
+  (same browser profile can hold all demo jurors' secrets while switching MetaMask accounts). Manual
+  reveal inputs are available if the secret is missing.
+
+### Presentation runbook (≈5 minutes)
+
+1. **Add BNB Testnet to MetaMask** (or use an existing wallet): chain ID `97` (`0x61`), RPC
+   `https://bsc-testnet-rpc.publicnode.com`, symbol `tBNB`, explorer `https://testnet.bscscan.com`.
+2. **Demo accounts (testnet-only, throwaway keys — never use on mainnet):**
+   - Admin / juror 1: the throwaway deployer key in `.env`
+     (`0x72e4F828bf4b08Fac447568aA1E3166228cC2b78`).
+   - Juror 2 & juror 3: two additional throwaway testnet wallets. If you ran
+     `npm run e2e:sealed:bnb97` locally, the two generated keys are in the gitignored
+     `deployments/bnb97.sealed.jurors.local.json` (addresses
+     `0xCA9782d0D0aF139e6d9Bcf7331bc5430B4E03a4A`, `0x998C6c0Dd4F8bD5D64B46bfa21F853fBe72d39cd`);
+     otherwise generate fresh testnet-only wallets and use their addresses.
+   - Import them into MetaMask. **Top up with a little tBNB from a faucet before presenting**
+     (current admin balance is only ~`0.00004 tBNB` after deploy + e2e; a fresh demo dispute costs
+     ~`0.00003 tBNB` in gas plus ~`0.00002 tBNB` to fund each external juror; ~`0.01 tBNB` total is
+     plenty for several runs).
+3. **Open the app:** `npm run web:dev` locally (http://localhost:3000) or the Vercel URL.
+4. **Create dispute:** connect account 1 → "Open a dispute" → paste the three juror addresses
+   (or click "+ Add my connected wallet" for juror 1) → quorum `2` → preset **Demo · 90s / 60s** →
+   "Create sealed dispute". Keep talking while the countdown runs.
+5. **Commit (sealed):** as juror 1 pick an option and click "Seal … vote". Switch MetaMask to juror 2,
+   refresh if needed, commit; repeat for juror 3. The jury list shows `Committed · sealed` — no choices
+   are visible on-chain or in the UI.
+6. **Reveal:** once the commit countdown hits zero, switch back through the three accounts and click
+   **"Reveal my vote"** (the saved choice + salt are found in `localStorage`). Tallies update live.
+7. **Finalize:** after the reveal countdown ends, click **"Finalize outcome"** (any account). The outcome
+   banner and final tallies appear.
+8. **AI briefing:** click **"Explain with AI"** (choose বাংলা / English). Requires `GROQ_API_KEY`
+   configured server-side.
+9. **Already-finalized proof:** dispute #0 is live on-chain right now (RefundClient, tallies 1-2-0), so
+   even before running the demo you can show a completed dispute + its AI explanation.
+
+### Deploy the web app to Vercel
+
+1. Push this repo to GitHub (already at `hrk1415/synq-confidential-voting`).
+2. Vercel → **Add New Project** → import the repo → set **Root Directory** to `web`
+   (Framework Preset: Next.js; build `npm run build` is auto-detected).
+3. Add Environment Variables (Production + Preview):
+
+   | Variable | Value |
+   |---|---|
+   | `NEXT_PUBLIC_CONTRACT_ADDRESS` | `0x46d23ebEC1153B0905401e9a7e45B9be44301C0d` |
+   | `NEXT_PUBLIC_RPC_URL` | `https://bsc-testnet-rpc.publicnode.com` |
+   | `NEXT_PUBLIC_CHAIN_ID` | `97` |
+   | `GROQ_API_KEY` | your Groq API key (server-side only — **never** prefix with `NEXT_PUBLIC_`) |
+   | `GROQ_MODEL` | optional, default `openai/gpt-oss-120b` (if unavailable the route tries `llama-3.3-70b-versatile`, `openai/gpt-oss-20b`, `llama-3.1-8b-instant`) |
+
+4. Deploy; re-deploy after changing env vars. No private key is needed on Vercel — transactions are
+   signed client-side in MetaMask. CLI alternative: `cd web && npx vercel --prod` (after `vercel login`).
+5. Local check: first-time setup `npm --prefix web install`, then copy `web/.env.example` to
+   `web/.env.local` (PowerShell: `Copy-Item web\.env.example web\.env.local`), fill
+   `GROQ_API_KEY`, then `npm run web:build` and `npm run web:dev`.
+
+### Scripts / tests
+
+```bash
+npx hardhat test                     # 30 passing (16 mock POC + 14 sealed)
+npm run deploy:sealed:bnb97          # deploy ConfidentialVotingSealed to chain 97
+npm run e2e:sealed:bnb97             # live create -> commit x3 -> reveal x3 -> finalize
+npm run web:build                    # production build of the Next.js app
+npm run web:dev                      # local dev server (http://localhost:3000)
+```
+
+### Honest scope note
+
+This presentation build is **commit-reveal sealed voting**, not FHE: votes are hidden during the commit
+phase (only hashes on-chain), and become public when revealed after the commit deadline; tallies are
+computed from revealed votes on-chain. The real Primus FHE implementation (`contracts/primus/*`) is
+preserved and tested against a live 97 fork (section 0B) but its hosted Jazz relayer is currently
+unfunded/failing, so real `encrypt`/`publicDecrypt` cannot complete on 97 right now.
+
+---
+
+## 0B. Real Primus FHE integration on BNB Testnet 97 — future-ready, currently blocked
 
 > **বাংলা:** আসল Primus SDK (`@primuslabs/fhetransform-sdk@0.4.7`) আর BNB Testnet 97-এর আসল
 > on-chain system contracts (FHEExecutor / ACL / Decryption) দিয়ে `ConfidentialVotingPrimus`
@@ -115,8 +234,8 @@ ACL/Decryption logs in the last 60k blocks at the time of testing). Mainnet Jazz
 2. **Fund the deployer** `0x72e4F828bf4b08Fac447568aA1E3166228cC2b78` (throwaway testnet-only
    key in `.env`) with ~`0.004 tBNB` more for the full e2e run (3 jurors × 0.0012 tBNB
    funding + ~0.00001 createDispute + gas buffer; a vote costs ≈ 0.000459 tBNB of FHE fees,
-   SDK's conservative estimate is 0.000936 tBNB). Current balance: `0.0002453448 tBNB`
-   (after deploy + live createDispute + closeVoting).
+   SDK's conservative estimate is 0.000936 tBNB). Current balance: ~0.00004 tBNB
+   (after the presentation sealed-contract deploy + e2e in section 0A).
 3. Then run:
    ```bash
    npm run e2e:bnb97       # real encrypt -> vote x3 -> close -> publicDecrypt -> finalize
@@ -137,7 +256,10 @@ ACL/Decryption logs in the last 60k blocks at the time of testing). Mainnet Jazz
 
 ---
 
-## 1. What this POC shows
+## 1. What the mock FHE POC shows (earlier Hardhat demo)
+
+> These sections document the original in-process mock FHE prototype kept for reference.
+> The presentation build is section 0A; the real Primus integration is section 0B.
 
 - A Synq-style dispute (`dealId`, whitelisted jurors, deadline, quorum) with three outcomes:
   - `0` = **ReleaseToFreelancer**
@@ -202,8 +324,9 @@ Requires Node.js 20+.
 ```bash
 npm install
 npx hardhat compile
-npx hardhat test     # 16 passing
-npm run demo         # full end-to-end walkthrough on the in-process Hardhat network
+npx hardhat test     # 30 passing (16 mock FHE + 14 sealed commit-reveal)
+npm run demo         # full mock FHE walkthrough on the in-process Hardhat network
+npm run web:dev      # Next.js presentation UI (after installing web/ deps)
 ```
 
 `npm run demo` deploys the mock system + `ConfidentialVoting`, opens a 5-juror dispute
@@ -263,25 +386,41 @@ and re-applies ACL policies instead of reviving old ones.
 ```
 synq-confidential-voting/
 ├── contracts/
-│   ├── ConfidentialVoting.sol        # mock POC app logic
-│   ├── fhe/                          # mock-side Primus-style library facade
+│   ├── ConfidentialVotingSealed.sol   # presentation sealed commit-reveal voting (live on 97)
+│   ├── ConfidentialVoting.sol         # earlier mock FHE POC app logic
+│   ├── fhe/                           # mock-side Primus-style library facade
 │   ├── mocks/
-│   │   └── MockFHEVM.sol             # local mock: ACL + ops + ECDSA "KMS" proof verifier
+│   │   └── MockFHEVM.sol              # local mock: ACL + ops + ECDSA "KMS" proof verifier
 │   └── primus/
-│       ├── PrimusConfig97.sol        # real BNB Testnet 97 wiring (ACL/Executor/Decryption, fees)
-│       └── ConfidentialVotingPrimus.sol # real-FHE-library voting contract (compiles)
+│       ├── PrimusConfig97.sol         # real BNB Testnet 97 wiring (ACL/Executor/Decryption, fees)
+│       └── ConfidentialVotingPrimus.sol # real-FHE-library voting contract (blocked on relayer)
 ├── test/
-│   ├── helpers.ts                    # mock encryptor, local decrypt, publicDecrypt builder
-│   └── ConfidentialVoting.test.ts    # 16 tests
+│   ├── ConfidentialVotingSealed.test.ts # 14 sealed-voting tests
+│   ├── ConfidentialVoting.test.ts     # 16 mock FHE tests
+│   └── helpers.ts
 ├── scripts/
-│   ├── demo.ts                       # runnable mock end-to-end walkthrough
-│   ├── deploy-bnb97.mjs              # real 97 deployment (ethers, artifacts)
-│   ├── e2e-bnb97.mjs                 # real 97 flow with @primuslabs/fhetransform-sdk
-│   └── fork-smoke-bnb97.ts           # real-contract smoke test on a local 97 fork
+│   ├── deploy-sealed-bnb97.mjs        # deploy ConfidentialVotingSealed to chain 97
+│   ├── e2e-sealed-bnb97.mjs           # live sealed commit -> reveal -> finalize flow
+│   ├── deploy-bnb97.mjs               # real Primus 97 deployment
+│   ├── e2e-bnb97.mjs                  # real Primus SDK flow (blocked by Jazz relayer)
+│   ├── fork-smoke-bnb97.ts            # real Primus contracts on a local 97 fork
+│   └── demo.ts                        # runnable mock FHE walkthrough
+├── deployments/
+│   ├── bnb97.sealed.json              # sealed contract deployment (public)
+│   ├── bnb97.sealed.e2e.json          # proven live dispute #0 result + tx hashes
+│   ├── bnb97.json / bnb97.live-check.json / bnb97.e2e.json # Primus records
+│   └── *.local.json                   # throwaway testnet keys (gitignored, never commit)
+├── web/                               # Next.js 16 presentation UI (Vercel root = web)
+│   ├── src/app/                       # layout, page, global CSS, icon, /api/explain route
+│   ├── src/components/                # VotingApp, DisputeCard, CreateDisputeForm, AiExplainer
+│   ├── src/lib/                       # ABI, contract helpers, formatting, localStorage keys
+│   ├── src/types/global.d.ts          # window.ethereum typing
+│   ├── .env.example                   # public config + server-only GROQ_API_KEY placeholder
+│   ├── next.config.ts / tsconfig.json / package.json / package-lock.json
 ├── primus/
-│   └── ConfidentialVoting.primus.sol # UNCOMPILED reference draft (new docs API)
-├── hardhat.config.ts                 # local (31337) + BNB Testnet 97 network
-├── hardhat.fork97.config.ts          # fork of live 97 state for smoke tests
+│   └── ConfidentialVoting.primus.sol  # UNCOMPILED reference draft (new docs API)
+├── hardhat.config.ts                  # local (31337) + BNB Testnet 97 network
+├── hardhat.fork97.config.ts           # fork of live 97 state for smoke tests
 ├── package.json
 └── tsconfig.json
 ```
@@ -305,8 +444,8 @@ synq-confidential-voting/
 ### Moving this POC to real Primus (BNB Testnet 97)
 
 > Status: steps 1–4 are implemented in `contracts/primus/*`, `scripts/deploy-bnb97.mjs` and
-> `scripts/e2e-bnb97.mjs` (see section 0). Step 6–7 remain blocked on the external items in
-> section 0.
+> `scripts/e2e-bnb97.mjs` (see section 0B). Step 6-7 remain blocked on the external items in
+> section 0B.
 
 1. **Get access to current packages.** The docs' package `@primuslabs/fhe-contracts` is not
    on public npm right now (`npm view` → 404); the starter template's alias
@@ -368,21 +507,48 @@ synq-confidential-voting/
   FHETransform SDK. The on-chain guarantees here come from deterministic Solidity rules,
   ACLs and verified decryption proofs.
 
-## 8. Test coverage (16 passing)
+## 8. Test coverage (30 passing)
 
-- `createDispute`: whitelist, quorum/deadline validation, admin-only, encrypted zero tallies
-  with "use" but not "decrypt" rights.
-- `vote`: encrypted payload does not expose the choice in calldata/ciphertext; tally handles
-  are replaced; whitelist, double-vote and deadline rules; no ACL inheritance to new handles;
-  sender binding, tamper rejection, single-use input; malformed choices as abstentions.
-- ACL/decryption: no user/public decryption before close; nobody can self-grant ACL; early
-  close admin-only; close makes exactly the aggregate tallies public and keeps handle
-  identity; second close and premature finalize rejected.
-- `finalize`: strict-plurality outcomes (release, refund), tie → Split, forged signer,
-  tampered cleartexts, cross-dispute proof reuse, replay protection, quorum enforcement,
-  admin early close.
+- **Sealed presentation contract (14 tests, `test/ConfidentialVotingSealed.test.ts`):**
+  creation validation (jurors, duplicates, quorum, deadlines); sealed commitment accepted only
+  during commit phase and hides the choice; non-juror / zero / duplicate / late commits rejected;
+  reveals rejected before commit deadline, after reveal deadline, with bad salt/choice, or without
+  commitment; strict-plurality outcomes and every tie → Split; quorum enforcement and
+  creator-only cancel; on-chain `computeCommitment` matches the off-chain hash.
+- **Mock FHE POC (16 tests, `test/ConfidentialVoting.test.ts`):**
+  encrypted zero tallies with use-but-not-decrypt rights; encrypted vote calldata; ACL
+  non-inheritance and no self-grant; sender binding / tamper rejection / single-use input;
+  malformed choices as abstentions; public-decryptable tallies only after close; strict plurality
+  outcomes and tie → Split; forged/tampered/reused proofs rejected; replay protection and quorum.
 
 ## 9. Known limitations / next steps
+
+**Sealed presentation build (section 0A):**
+
+- **Presentation POC, not audited.** No mainnet funds, no real value settlement in this contract.
+  Use throwaway testnet-only keys and never commit `.env` or `*.local.json`.
+- **Not FHE.** During commit, choices are hidden by hash commitments; at reveal, each juror's
+  choice + salt are published on-chain, so individual choices become public. Only the aggregate
+  tallies drive the outcome. Real FHE voting is the parked path in `contracts/primus/*` (0B).
+- **Juror secret is browser-local.** Choice + salt are saved in this browser's `localStorage`.
+  Clearing storage or switching devices requires entering them manually (they must be backed up
+  before reveal). Anyone with access to that browser profile can read them.
+- **Creator-only cancel, no re-open.** If quorum is missed after `revealDeadline`, only the
+  dispute creator can cancel; there is no timeout auto-cancel or dispute reopening.
+- **Selective abstention is possible.** A juror can commit and then skip revealing (for example
+  after seeing earlier reveals), which can lower the tally or push the dispute below quorum.
+  There is no staking, slashing, or forced-reveal incentive in this POC, and anyone can open a
+  dispute with any jury. Production use needs juror selection, staking/rewards, and settlement
+  integration.
+- **UI shows the latest 12 disputes** (newest first) and polls the public RPC every 7 seconds.
+  Earlier disputes remain readable via BscScan or direct contract calls.
+- **AI briefing needs `GROQ_API_KEY`** in Vercel / `web/.env.local`. The route sends only
+  whitelisted public on-chain fields, never choice/salt, and applies a best-effort per-IP rate
+  limit. Output can still be wrong; treat it as an explanatory aid, not an oracle.
+- **Public RPC dependency.** The app reads from `https://bsc-testnet-rpc.publicnode.com` by default;
+  override `NEXT_PUBLIC_RPC_URL` if it is unavailable.
+
+**Original mock FHE POC (sections 1-4):**
 
 - This mock backend must be replaced with the real Primus packages + a BNB Testnet 97 (or
   local Primus stack) deployment before any security claim.
@@ -392,6 +558,7 @@ synq-confidential-voting/
   it targets the new package that is not publicly installable yet. Double-check `chargeFee`,
   `PrimusConfig`, and the multi-handle `cleartexts` layout against the version Primus gives
   you.
-- Possible product extensions (not implemented): encrypted delegation / abstain option,
-  juror replacement, dispute cancellation, settlement callback restricted to a Synq
-  executor, and the Confidential Reputation / zkFHE roadmap items.
+- Possible product extensions for the mock FHE contract (not implemented there; the sealed
+  presentation build already covers dispute cancellation): encrypted delegation / abstain option,
+  juror replacement, settlement callback restricted to a Synq executor, and the Confidential
+  Reputation / zkFHE roadmap items.

@@ -1,0 +1,52 @@
+{
+  "chainId": 97,
+  "contract": "0x46d23ebEC1153B0905401e9a7e45B9be44301C0d",
+  "disputeId": 0,
+  "dealId": "0xbd153aa2c2886cf2766fbd71d63a9552a23e13a246cb06e2dd484a86172973ae",
+  "creator": "0x72e4F828bf4b08Fac447568aA1E3166228cC2b78",
+  "jurors": [
+    "0x72e4F828bf4b08Fac447568aA1E3166228cC2b78",
+    "0xCA9782d0D0aF139e6d9Bcf7331bc5430B4E03a4A",
+    "0x998C6c0Dd4F8bD5D64B46bfa21F853fBe72d39cd"
+  ],
+  "choices": [
+    0,
+    1,
+    1
+  ],
+  "salts": [
+    "0xf9b5e3ce4ea16d457aacf8e86b923416711a8e20b9dee5c1e35c8c3514e109e6",
+    "0x77e7ea647eb809afb4302d0a45a8a6fc4069d86ab75b192a80e5499341838ce5",
+    "0xbab745e5ccfe83d94e290ebb9ddc971af77f4395c6b9fcd8181dbefce5c06813"
+  ],
+  "commitments": [
+    "0x20e624f5b08b4267169f99792aa8d76b0db99c38abdec3c7fa1b4a17140dcc92",
+    "0x8463340c20f9020392d47e4f1063f4b375ce09adef19ab3971de28ab9c80d74e",
+    "0x5372a4f405e235bfa471b216057d017f05c42f78a2b3c9b7eab95624c542ba66"
+  ],
+  "quorum": 2,
+  "commitDeadline": 1797757610,
+  "revealDeadline": 1797757645,
+  "tallies": {
+    "release": 1,
+    "refund": 2,
+    "split": 0
+  },
+  "outcome": 2,
+  "outcomeName": "RefundClient",
+  "txs": {
+    "createDispute": "0x5a8c7c3b21de83a2ca2a3c128c5287a2dee4d33308dd66cb9b9e9a4c7a255bee",
+    "commits": [
+      "0x85f0d0546e0cae268b9d0a3eddb7736a782a276cbe5362b743eddd9f1f9c0c71",
+      "0x15ce4aecf597d418ac4cb4dd9131e4e9deb704cfe6c8942ededa564e32e7b471",
+      "0x8cc844a65a2feda4a4e4044e460475c90973d70240bede56631c2cd7c675441c"
+    ],
+    "reveals": [
+      "0x581701f982a0eb26fccca2c6e1aa8667d23e6793a06644b0febf7b228ed4e69b",
+      "0xff179efa08c6453cd4697da26f021aa9dc6f1003cc05a9cdaddf8d169dc9ee02",
+      "0x361bd1c7b9b338ba37fed2eb08aca39477514053cdd6940cdc366a6909281b8f"
+    ],
+    "finalize": "0x55a49be4c336952e8244bb966cfcb6f33bdfb37241a06da91bf1eacce82de5d1"
+  },
+  "timestamp": "2026-12-20T09:07:27.004Z"
+}

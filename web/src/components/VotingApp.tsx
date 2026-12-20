@@ -1,0 +1,527 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ethers } from "ethers";
+import CreateDisputeForm, { type CreateDisputeInput } from "./CreateDisputeForm";
+import DisputeCard from "./DisputeCard";
+import {
+  CHAIN_ID,
+  CONTRACT_ADDRESS,
+  EXPLORER_URL,
+  RPC_URL,
+  explorerAddress,
+  friendlyError,
+  getPhase,
+  getReadContract,
+  getReadProvider,
+  getWriteContract,
+  shortAddr,
+  type Dispute,
+  type ToastKind,
+} from "@/lib/voting";
+
+type Eth = NonNullable<Window["ethereum"]>;
+
+const phaseText: Record<string, string> = {
+  commit: "Committing",
+  reveal: "Revealing",
+  finalize: "Awaiting finalize",
+  finalized: "Finalized",
+  cancelled: "Cancelled",
+};
+
+async function switchToBnbTestnet(eth: Eth) {
+  try {
+    await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0x61" }] });
+  } catch (err) {
+    const e = err as { code?: number; message?: string; data?: { originalError?: { code?: number } } };
+    const code = e?.code ?? e?.data?.originalError?.code;
+    const msg = (e?.message || "").toLowerCase();
+    if (code === 4902 || msg.includes("unrecognized chain") || msg.includes("not added")) {
+      await eth.request({
+        method: "wallet_addEthereumChain",
+        params: [
+          {
+            chainId: "0x61",
+            chainName: "BNB Smart Chain Testnet",
+            rpcUrls: [RPC_URL],
+            nativeCurrency: { name: "tBNB", symbol: "tBNB", decimals: 18 },
+            blockExplorerUrls: [EXPLORER_URL],
+          },
+        ],
+      });
+      try {
+        await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0x61" }] });
+      } catch {
+        // some wallets switch automatically after adding
+      }
+    } else {
+      throw err;
+    }
+  }
+}
+
+export default function VotingApp() {
+  const provider = useMemo(() => getReadProvider(), []);
+  const readContract = useMemo(() => getReadContract(provider), [provider]);
+
+  const [disputes, setDisputes] = useState<Dispute[]>([]);
+  const [totalDisputes, setTotalDisputes] = useState<number>(0);
+  const [chainNow, setChainNow] = useState<number>(() => Math.floor(Date.now() / 1000));
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+
+  const [account, setAccount] = useState("");
+  const [signer, setSigner] = useState<ethers.Signer | null>(null);
+  const [walletChainId, setWalletChainId] = useState<number | null>(null);
+  const [walletBusy, setWalletBusy] = useState(false);
+  const [creating, setCreating] = useState(false);
+
+  const [toast, setToast] = useState<{ id: number; kind: ToastKind; message: string } | null>(null);
+  const toastTimer = useRef<number | null>(null);
+
+  const notify = useCallback((kind: ToastKind, message: string) => {
+    const id = Date.now() + Math.random();
+    setToast({ id, kind, message });
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(
+      () => {
+        setToast((prev) => (prev && prev.id === id ? null : prev));
+      },
+      kind === "error" ? 8000 : 5000
+    );
+  }, []);
+
+  const refresh = useCallback(
+    async (silent = true) => {
+      try {
+        const block = await provider.getBlock("latest");
+        const ts = block ? Number(block.timestamp) : Math.floor(Date.now() / 1000);
+        setChainNow(ts);
+
+        const count = Number(await readContract.disputeCount());
+        setTotalDisputes(count);
+
+        const ids: number[] = [];
+        for (let i = count - 1; i >= Math.max(0, count - 12); i--) ids.push(i);
+
+        const list = await Promise.all(
+          ids.map(async (id): Promise<Dispute> => {
+            const d = await readContract.getDispute(id);
+            const jurors = (await readContract.getJurors(id)) as string[];
+            return {
+              id,
+              dealId: d.dealId,
+              creator: d.creator,
+              commitDeadline: Number(d.commitDeadline),
+              revealDeadline: Number(d.revealDeadline),
+              quorum: Number(d.quorum),
+              commitCount: Number(d.commitCount),
+              revealCount: Number(d.revealCount),
+              releaseVotes: Number(d.releaseVotes),
+              refundVotes: Number(d.refundVotes),
+              splitVotes: Number(d.splitVotes),
+              finalized: Boolean(d.finalized),
+              cancelled: Boolean(d.cancelled),
+              outcome: Number(d.outcome),
+              jurors,
+            };
+          })
+        );
+        setDisputes(list);
+        setLoadError("");
+      } catch (err) {
+        setLoadError(friendlyError(err));
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [provider, readContract]
+  );
+
+  useEffect(() => {
+    refresh(false);
+    const interval = window.setInterval(() => {
+      refresh(true);
+    }, 7000);
+    return () => window.clearInterval(interval);
+  }, [refresh]);
+
+  const syncWallet = useCallback(
+    async (requestAccess: boolean) => {
+      const eth = window.ethereum as Eth | undefined;
+      if (!eth) {
+        if (requestAccess) {
+          notify("error", "No browser wallet found. Install MetaMask (or another EVM wallet) and refresh.");
+        }
+        return;
+      }
+      setWalletBusy(true);
+      try {
+        if (requestAccess) {
+          await eth.request({ method: "eth_requestAccounts" });
+        }
+        const accounts = (await eth.request({ method: "eth_accounts" })) as string[];
+        if (!accounts || accounts.length === 0) {
+          setAccount("");
+          setSigner(null);
+          setWalletChainId(null);
+          return;
+        }
+        let chainHex = (await eth.request({ method: "eth_chainId" })) as string;
+        let chainId = Number(chainHex);
+
+        if (chainId !== CHAIN_ID) {
+          if (!requestAccess) {
+            // Connected but wrong network: show account and let the user switch explicitly.
+            setAccount(ethers.getAddress(accounts[0]));
+            setSigner(null);
+            setWalletChainId(chainId);
+            return;
+          }
+          await switchToBnbTestnet(eth);
+          chainHex = (await eth.request({ method: "eth_chainId" })) as string;
+          chainId = Number(chainHex);
+          if (chainId !== CHAIN_ID) {
+            notify("error", `Please switch your wallet to BNB Smart Chain Testnet (chain ${CHAIN_ID}).`);
+            setAccount(ethers.getAddress(accounts[0]));
+            setSigner(null);
+            setWalletChainId(chainId);
+            return;
+          }
+        }
+
+        const browserProvider = new ethers.BrowserProvider(eth);
+        const nextSigner = await browserProvider.getSigner(accounts[0]);
+        setAccount(await nextSigner.getAddress());
+        setSigner(nextSigner);
+        setWalletChainId(chainId);
+        if (requestAccess) notify("success", "Wallet connected on BNB Testnet 97.");
+      } catch (err) {
+        notify("error", friendlyError(err));
+      } finally {
+        setWalletBusy(false);
+      }
+    },
+    [notify]
+  );
+
+  const connect = useCallback(() => {
+    syncWallet(true);
+  }, [syncWallet]);
+
+  useEffect(() => {
+    const eth = window.ethereum as Eth | undefined;
+    syncWallet(false);
+    if (!eth?.on) return;
+    const onAccounts = () => {
+      syncWallet(false);
+    };
+    const onChain = () => {
+      syncWallet(false);
+      refresh(true);
+    };
+    eth.on("accountsChanged", onAccounts);
+    eth.on("chainChanged", onChain);
+    return () => {
+      eth.removeListener?.("accountsChanged", onAccounts);
+      eth.removeListener?.("chainChanged", onChain);
+    };
+  }, [syncWallet, refresh]);
+
+  async function handleCreate(input: CreateDisputeInput): Promise<boolean> {
+    if (!signer) {
+      notify("info", "Connect your wallet first.");
+      return false;
+    }
+    setCreating(true);
+    try {
+      const block = await provider.getBlock("latest");
+      const ts = block ? Number(block.timestamp) : Math.floor(Date.now() / 1000);
+      const dealId = /^0x[0-9a-fA-F]{64}$/.test(input.dealLabel)
+        ? input.dealLabel
+        : ethers.id(input.dealLabel);
+      const commitDeadline = ts + input.commitSeconds;
+      const revealDeadline = commitDeadline + input.revealSeconds;
+      const write = getWriteContract(signer);
+      const tx = await write.createDispute(
+        dealId,
+        input.jurors,
+        commitDeadline,
+        revealDeadline,
+        input.quorum
+      );
+      notify("info", `Creating dispute… tx ${tx.hash.slice(0, 12)}…`);
+      const receipt = await tx.wait();
+      if (receipt && receipt.status === 0) throw new Error("createDispute reverted on-chain");
+      notify("success", "Sealed dispute opened on-chain. Share it with your jurors.");
+      await refresh(true);
+      return true;
+    } catch (err) {
+      notify("error", friendlyError(err));
+      return false;
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  const activeCount = disputes.filter((d) => {
+    const p = getPhase(d, chainNow);
+    return p === "commit" || p === "reveal" || p === "finalize";
+  }).length;
+  const finalizedCount = disputes.filter((d) => d.finalized).length;
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="topbar-inner">
+          <div className="brand">
+            <div className="brand-mark">S</div>
+            <div className="brand-text">
+              <b>Synq</b>
+              <span>Sealed Dispute Voting</span>
+            </div>
+          </div>
+          <div className="top-actions">
+            <a
+              className="network-badge"
+              href={explorerAddress(CONTRACT_ADDRESS)}
+              target="_blank"
+              rel="noreferrer"
+              title="View contract on BscScan"
+            >
+              <i className="dot" /> BNB Testnet · 97
+            </a>
+            {account ? (
+              walletChainId === CHAIN_ID ? (
+                <div className="wallet-chip" title={account}>
+                  <span className="wallet-avatar">{account.slice(2, 4).toUpperCase()}</span>
+                  <span className="mono">{shortAddr(account, 4)}</span>
+                </div>
+              ) : (
+                <button className="btn btn-warn btn-small" onClick={connect} disabled={walletBusy}>
+                  Switch to chain 97
+                </button>
+              )
+            ) : (
+              <button className="btn btn-primary btn-small" onClick={connect} disabled={walletBusy}>
+                {walletBusy ? "Connecting…" : "Connect Wallet"}
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <main className="page">
+        <section className="hero">
+          <div className="hero-copy">
+            <span className="eyebrow">SYNQ · DISPUTE RESOLUTION POC</span>
+            <h1>
+              Sealed jury votes.
+              <br />
+              <span className="gradient-text">Verifiable on-chain outcome.</span>
+            </h1>
+            <p className="hero-sub">
+              Jurors commit a hidden choice, reveal it after the deadline, and the contract tallies
+              the result automatically. Strict plurality wins — ties fall back to Split. Live on BNB
+              Smart Chain Testnet.
+            </p>
+            <div className="hero-actions">
+              <a href="#create" className="btn btn-primary">
+                Open a dispute
+              </a>
+              <a href="#disputes" className="btn btn-ghost">
+                View live disputes
+              </a>
+            </div>
+            <div className="contract-line">
+              <span className="muted small">Contract</span>
+              <a
+                className="mono small"
+                href={explorerAddress(CONTRACT_ADDRESS)}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {shortAddr(CONTRACT_ADDRESS, 6)} ↗
+              </a>
+            </div>
+          </div>
+
+          <div className="hero-panel">
+            <div className="stat-grid">
+              <div className="stat-card">
+                <span className="stat-num">{totalDisputes}</span>
+                <span className="stat-label">Disputes on-chain</span>
+              </div>
+              <div className="stat-card">
+                <span className="stat-num">{activeCount}</span>
+                <span className="stat-label">Active now</span>
+              </div>
+              <div className="stat-card">
+                <span className="stat-num">{finalizedCount}</span>
+                <span className="stat-label">Finalized</span>
+              </div>
+            </div>
+            <div className="flow-card">
+              <div className="flow-step">
+                <span className="flow-num">1</span>
+                <div>
+                  <b>Commit</b>
+                  <p className="muted small">Juror submits hash(dispute, juror, choice, salt).</p>
+                </div>
+              </div>
+              <div className="flow-arrow">→</div>
+              <div className="flow-step">
+                <span className="flow-num">2</span>
+                <div>
+                  <b>Reveal</b>
+                  <p className="muted small">After deadline, choice + salt are verified on-chain.</p>
+                </div>
+              </div>
+              <div className="flow-arrow">→</div>
+              <div className="flow-step">
+                <span className="flow-num">3</span>
+                <div>
+                  <b>Finalize</b>
+                  <p className="muted small">Strict plurality wins; tie → Split. No admin needed.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="disputes" className="section">
+          <div className="section-head">
+            <div>
+              <span className="section-kicker">LIVE ON-CHAIN</span>
+              <h2>Disputes</h2>
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-small"
+              onClick={() => refresh(false)}
+              disabled={loading}
+            >
+              ↻ Refresh
+            </button>
+          </div>
+
+          {loadError ? (
+            <div className="alert alert-error">
+              Could not read the contract: {loadError}. Check RPC connectivity and refresh.
+            </div>
+          ) : null}
+
+          {loading ? (
+            <div className="empty-state">
+              <span className="spinner" />
+              <p className="muted">Loading disputes from BNB Testnet 97…</p>
+            </div>
+          ) : disputes.length === 0 ? (
+            <div className="empty-state">
+              <b>No disputes yet</b>
+              <p className="muted small">
+                Open the first sealed dispute below and share it with your jury.
+              </p>
+            </div>
+          ) : (
+            <div className="dispute-list">
+              {disputes.map((d) => (
+                <DisputeCard
+                  key={d.id}
+                  dispute={d}
+                  chainNow={chainNow}
+                  account={account}
+                  signer={signer}
+                  readContract={readContract}
+                  onConnect={connect}
+                  onRefresh={() => refresh(true)}
+                  onNotify={notify}
+                />
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section id="create" className="section">
+          <CreateDisputeForm
+            account={account}
+            walletReady={!!signer}
+            busy={creating}
+            onCreate={handleCreate}
+            notify={notify}
+          />
+        </section>
+
+        <section id="how" className="section how-section">
+          <div className="section-head">
+            <div>
+              <span className="section-kicker">HOW IT WORKS</span>
+              <h2>Sealed voting, step by step</h2>
+            </div>
+          </div>
+          <div className="how-grid">
+            <div className="how-card">
+              <span className="how-icon">🔒</span>
+              <h4>Sealed choice</h4>
+              <p className="muted small">
+                During the commit phase, only <span className="mono">keccak256(disputeId, juror,
+                choice, salt)</span> is stored. The choice cannot be read on-chain, and the salt
+                stays in the juror&apos;s browser.
+              </p>
+            </div>
+            <div className="how-card">
+              <span className="how-icon">🔎</span>
+              <h4>On-chain reveal</h4>
+              <p className="muted small">
+                Once the commit deadline passes, each juror reveals their choice + salt. The
+                contract recomputes the hash and only accepts it if it matches the original
+                commitment.
+              </p>
+            </div>
+            <div className="how-card">
+              <span className="how-icon">⚖️</span>
+              <h4>Automatic outcome</h4>
+              <p className="muted small">
+                With quorum revealed and the reveal window closed, anyone can finalize. Strict
+                plurality gives Release or Refund; every tie falls back to Split. No admin
+                discretion.
+              </p>
+            </div>
+            <div className="how-card">
+              <span className="how-icon">✦</span>
+              <h4>AI briefing</h4>
+              <p className="muted small">
+                Groq generates a neutral explanation of any dispute from public on-chain data only —
+                never from secret choices or salts.
+              </p>
+            </div>
+          </div>
+          <p className="muted tiny footnote">
+            Presentation POC: sealed commit-reveal voting on BNB Smart Chain Testnet (chain 97).
+            Individual choices become public at reveal time; only aggregate tallies drive the
+            outcome. FHE-based confidential voting (Primus FHETransform) is kept in{" "}
+            <span className="mono">contracts/primus</span> as a future-ready path.
+          </p>
+        </section>
+      </main>
+
+      <footer className="footer">
+        <span>Synq Confidential Voting POC</span>
+        <span className="muted">·</span>
+        <span className="muted">BNB Smart Chain Testnet 97</span>
+        <span className="muted">·</span>
+        <a href={explorerAddress(CONTRACT_ADDRESS)} target="_blank" rel="noreferrer">
+          {shortAddr(CONTRACT_ADDRESS, 6)} ↗
+        </a>
+      </footer>
+
+      {toast ? (
+        <div className={`toast toast-${toast.kind}`} role="status">
+          <span className="toast-dot" />
+          <span>{toast.message}</span>
+        </div>
+      ) : null}
+    </div>
+  );
+}

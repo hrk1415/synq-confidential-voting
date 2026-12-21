@@ -2,7 +2,7 @@ node_modules
 artifacts
 cache
 cache-fork97
-types
+/types
 .env
 .cache
 deployments/*.local.json

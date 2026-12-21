@@ -742,8 +742,8 @@ export default function VotingApp() {
                 </span>
                 <h4>AI briefing</h4>
                 <p className="muted small">
-                  Groq generates a neutral explanation of any dispute from public on-chain data only —
-                  never from secret choices or salts.
+                  The AI briefing explains any dispute in plain language from public on-chain data
+                  only — never from secret choices or salts.
                 </p>
               </div>
             </div>

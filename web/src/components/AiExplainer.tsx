@@ -78,7 +78,7 @@ export default function AiExplainer({ dispute, phase, chainNow }: Props) {
         <div>
           <div className="ai-title">
             <span className="sparkle">✦</span> AI dispute briefing
-            <span className="ai-powered">Groq</span>
+            <span className="ai-powered">Beta</span>
           </div>
           <p className="muted small">
             Sends only public on-chain data (never your secret choice/salt) to generate a neutral status

@@ -1,5 +1,17 @@
 # Synq — Confidential Dispute Voting + ACL (Standalone POC)
 
+## What this is
+
+When a client and a freelancer disagree over payment, someone has to decide: pay the freelancer, refund the client, or split the difference. If one person decides, people suspect favoritism. If everyone votes openly, later voters just follow the crowd.
+
+This project is a small on-chain jury for that decision. A few jurors are named when the dispute is opened. Each juror first submits a hidden vote — a hash of their choice plus a secret salt — so nobody can see what they picked. After the deadline they reveal their choice and the salt. The contract checks each reveal against the original hash, counts the votes, and the choice with the most votes wins. A tie goes to Split. If not enough jurors turn up, the creator can cancel the dispute.
+
+The website is the front door to it. Connect MetaMask on BNB Testnet, open a dispute, vote as a juror, reveal when the time comes, and finalize the result. An AI button (Groq) explains what's going on in plain Bangla or English.
+
+**What it is not:** this isn't a full freelancing platform. There are no profiles, no escrow, and no money moves here — the contract only delivers the verdict, and the deal itself is just a hash. Votes stay hidden during commit but become public when revealed, so this is commit-reveal, not full FHE privacy. It's a testnet proof of concept, not audited.
+
+**The vision:** dispute outcomes decided by rules anyone can check, not by whoever happens to be in charge.
+
 > **বাংলা সারসংক্ষেপ:** প্রেজেন্টেশনের জন্য **live, fully functional** build এখন BNB Testnet 97-এ
 > চালু: **Commit-Reveal sealed voting** (`ConfidentialVotingSealed`) + **Next.js UI** (Vercel-ready) +
 > **Groq AI dispute briefing**। জুরিরা আগে শুধু commitment hash জমা দেয় (choice গোপন), deadline-এর

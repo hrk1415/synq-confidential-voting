@@ -12,23 +12,25 @@ The website is the front door to it. Connect MetaMask on BNB Testnet, open a dis
 
 **The vision:** dispute outcomes decided by rules anyone can check, not by whoever happens to be in charge.
 
-> **বাংলা সারসংক্ষেপ:** প্রেজেন্টেশনের জন্য **live, fully functional** build এখন BNB Testnet 97-এ
-> চালু: **Commit-Reveal sealed voting** (`ConfidentialVotingSealed`) + **Next.js UI** (Vercel-ready) +
-> **Groq AI dispute briefing**। জুরিরা আগে শুধু commitment hash জমা দেয় (choice গোপন), deadline-এর
-> পর choice + salt reveal করে, contract on-chain যাচাই করে tally করে, strict plurality-তে outcome
-> ঠিক করে (tie হলে Split), quorum না হলে creator cancel করতে পারে। Live e2e সফল হয়েছে (dispute 0:
-> RefundClient, tallies 1-2-0)। বিস্তারিত section 0A-তে।
+> **Quick summary:** The **live, fully functional** build for presentations is now running on BNB
+> Testnet 97: **commit-reveal sealed voting** (`ConfidentialVotingSealed`) + **Next.js UI**
+> (Vercel-ready) + **Groq AI dispute briefing**. Jurors first submit only a commitment hash (the
+> choice stays hidden), then reveal choice + salt after the deadline; the contract verifies and
+> tallies them on-chain, picks the outcome by strict plurality (ties go to Split), and lets the
+> creator cancel if quorum is not met. The live e2e run succeeded (dispute 0: RefundClient, tallies
+> 1-2-0). Details in section 0A.
 >
-> এর নিচে আগের Hardhat mock POC (FHE সিমুলেশন — `MockFHEVM`, ১৬টা টেস্ট) এবং আসল Primus
-> `@primuslabs/fhetransform-sdk` integration (`contracts/primus`) ডকুমেন্ট করা আছে; Primus-এর
-> testnet Jazz relayer unfunded থাকায় real FHE `vote`/`publicDecrypt` এখনো blocker-এ (section 0B)।
+> Further down, the earlier Hardhat mock POC (FHE simulation — `MockFHEVM`, 16 tests) and the real
+> Primus `@primuslabs/fhetransform-sdk` integration (`contracts/primus`) are documented; because
+> Primus's testnet Jazz relayer is unfunded, real FHE `vote`/`publicDecrypt` is still blocked
+> (section 0B).
 
 ---
 
 ## 0A. Presentation build — Sealed Voting (live, fully functional on BNB Testnet 97)
 
-> **বাংলা:** এটি সেই build যেটা এখনই live দেখানো যাবে। Primus/Jazz relayer-এর উপর কোনো নির্ভরতা
-> নেই; শুধু BNB Testnet 97 + wallet + (optional AI-র জন্য) Groq API key লাগে।
+> **Note:** This is the build you can show live right now. It has no dependency on the Primus/Jazz
+> relayer; it only needs BNB Testnet 97 + a wallet + (for the optional AI briefing) a Groq API key.
 
 ### Live deployment & proven e2e
 
@@ -97,7 +99,7 @@ The website is the front door to it. Connect MetaMask on BNB Testnet, open a dis
    **"Reveal my vote"** (the saved choice + salt are found in `localStorage`). Tallies update live.
 7. **Finalize:** after the reveal countdown ends, click **"Finalize outcome"** (any account). The outcome
    banner and final tallies appear.
-8. **AI briefing:** click **"Explain with AI"** (choose বাংলা / English). Requires `GROQ_API_KEY`
+8. **AI briefing:** click **"Explain with AI"** (choose Bangla / English). Requires `GROQ_API_KEY`
    configured server-side.
 9. **Already-finalized proof:** dispute #0 is live on-chain right now (RefundClient, tallies 1-2-0), so
    even before running the demo you can show a completed dispute + its AI explanation.
@@ -145,19 +147,19 @@ unfunded/failing, so real `encrypt`/`publicDecrypt` cannot complete on 97 right 
 
 ## 0B. Real Primus FHE integration on BNB Testnet 97 — future-ready, currently blocked
 
-> **বাংলা:** আসল Primus SDK (`@primuslabs/fhetransform-sdk@0.4.7`) আর BNB Testnet 97-এর আসল
-> on-chain system contracts (FHEExecutor / ACL / Decryption) দিয়ে `ConfidentialVotingPrimus`
-> **লাইভ 97-এ deploy হয়েছে**: `0x7139b86490ff9288417BBbc3eeE451E25b742445`
-> (tx `0xda2892aa…33cf`, block `149547968`)। deployer `0x72e4…2b78`-এ 0.0005 tBNB ফান্ড
-> আসার পর deploy, live `createDispute` (dispute 0) আর live `closeVoting` — তিনটাই আসল
-> 97 contracts-এর বিরুদ্ধে সফল (নিচে tx সহ)। **কিন্তু আসল end-to-end (`vote` → `publicDecrypt`
-> → `finalize`) এখনো হয়নি**, কারণ দুইটা বাহ্যিক blocker: (১) Primus-এর testnet Jazz relayer
-> (gateway) এখনো unfunded — `encrypt` ও `publicDecrypt` দুটো endpoint-ই একই ভুল দেয়:
-> `insufficient funds for gas * price + value: balance 3050352595965`, তাই Jazz কোনো
-> inputProof বা decryption proof দিতে পারছে না; (২) deploy-এর পর deployer wallet-এ মাত্র
-> `0.000245 tBNB` আছে — ৩ জন juror fund + vote fees-এর জন্য আরও ~`0.004 tBNB` লাগবে।
-> Nice-to-know: নতুন `@primuslabs/fhe-contracts` npm-এ publish নেই, তাই `nc97-fhe-contracts@0.1.0`
-> alias করে আর 97-এ deployed real ABI-র সাথে মিলিয়ে `PrimusConfig97.sol` লেখা হয়েছে।
+> **Note:** `ConfidentialVotingPrimus` is **deployed live on BNB Testnet 97**
+> (`0x7139b86490ff9288417BBbc3eeE451E25b742445`, tx `0xda2892aa…33cf`, block `149547968`) using the
+> real Primus SDK (`@primuslabs/fhetransform-sdk@0.4.7`) and the real on-chain system contracts on 97
+> (FHEExecutor / ACL / Decryption). After the deployer `0x72e4…2b78` was funded with 0.0005 tBNB, the
+> deploy, live `createDispute` (dispute 0) and live `closeVoting` all succeeded against the real 97
+> contracts (txs below). **However, the real end-to-end flow (`vote` → `publicDecrypt` → `finalize`)
+> has not completed yet**, because of two external blockers: (1) Primus's testnet Jazz relayer
+> (gateway) is still unfunded — both the `encrypt` and `publicDecrypt` endpoints return the same
+> error: `insufficient funds for gas * price + value: balance 3050352595965`, so Jazz cannot produce
+> an inputProof or a decryption proof; (2) after deployment the deployer wallet holds only
+> `0.000245 tBNB` — funding 3 jurors plus vote fees needs roughly `0.004 tBNB` more. Nice-to-know:
+> the newer `@primuslabs/fhe-contracts` package is not published on npm, so `nc97-fhe-contracts@0.1.0`
+> is used via an npm alias and `PrimusConfig97.sol` was written to match the real ABI deployed on 97.
 
 ### What is implemented (real, not mock)
 

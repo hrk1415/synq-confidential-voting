@@ -7,13 +7,13 @@ import { shortAddr } from "@/lib/voting";
 export type CreateDisputeInput = {
   dealLabel: string;
   jurors: string[];
-  commitSeconds: number;
-  revealSeconds: number;
+  votingSeconds: number;
   quorum: number;
 };
 
 type Props = {
   account: string;
+  adminAddress: string;
   walletReady: boolean;
   busy: boolean;
   onCreate: (input: CreateDisputeInput) => Promise<boolean>;
@@ -40,13 +40,22 @@ function parseJurors(text: string): { jurors: string[]; error?: string } {
   return { jurors };
 }
 
-export default function CreateDisputeForm({ account, walletReady, busy, onCreate, notify }: Props) {
+export default function CreateDisputeForm({
+  account,
+  adminAddress,
+  walletReady,
+  busy,
+  onCreate,
+  notify,
+}: Props) {
   const [dealLabel, setDealLabel] = useState("Deal #001 — Website redesign");
   const [jurorsText, setJurorsText] = useState("");
-  const [commitSeconds, setCommitSeconds] = useState(90);
-  const [revealSeconds, setRevealSeconds] = useState(60);
+  const [votingSeconds, setVotingSeconds] = useState(300);
   const [quorum, setQuorum] = useState(2);
   const [formError, setFormError] = useState("");
+
+  const isAdmin =
+    !!account && !!adminAddress && account.toLowerCase() === adminAddress.toLowerCase();
 
   function addMyWallet() {
     if (!account) {
@@ -72,6 +81,12 @@ export default function CreateDisputeForm({ account, walletReady, busy, onCreate
       setFormError("Your wallet is on another network. Switch it to BNB Testnet (chain 97) first.");
       return;
     }
+    if (adminAddress && !isAdmin) {
+      setFormError(
+        `Only the contract admin (${shortAddr(adminAddress, 6)}) can create disputes on ConfidentialVotingPrimus.`
+      );
+      return;
+    }
     if (!dealLabel.trim()) {
       setFormError("Enter a deal name or deal ID.");
       return;
@@ -81,12 +96,8 @@ export default function CreateDisputeForm({ account, walletReady, busy, onCreate
       setFormError(parsed.error);
       return;
     }
-    if (!Number.isFinite(commitSeconds) || commitSeconds < 10) {
-      setFormError("Commit phase must be at least 10 seconds.");
-      return;
-    }
-    if (!Number.isFinite(revealSeconds) || revealSeconds < 10) {
-      setFormError("Reveal phase must be at least 10 seconds.");
+    if (!Number.isFinite(votingSeconds) || votingSeconds < 30) {
+      setFormError("Voting window must be at least 30 seconds.");
       return;
     }
     if (!Number.isFinite(quorum) || quorum < 1 || quorum > parsed.jurors.length) {
@@ -96,14 +107,12 @@ export default function CreateDisputeForm({ account, walletReady, busy, onCreate
     const ok = await onCreate({
       dealLabel: dealLabel.trim(),
       jurors: parsed.jurors,
-      commitSeconds: Math.floor(commitSeconds),
-      revealSeconds: Math.floor(revealSeconds),
+      votingSeconds: Math.floor(votingSeconds),
       quorum: Math.floor(quorum),
     });
     if (ok) {
       setDealLabel("Deal #002 — Mobile app milestone");
-      setCommitSeconds(90);
-      setRevealSeconds(60);
+      setVotingSeconds(300);
     }
   }
 
@@ -111,14 +120,22 @@ export default function CreateDisputeForm({ account, walletReady, busy, onCreate
     <form className="panel create-panel" onSubmit={handleSubmit}>
       <div className="panel-head">
         <div>
-          <h3>Open a new sealed dispute</h3>
+          <h3>Open a new FHE confidential dispute</h3>
           <p className="muted">
-            Create a jury panel. Jurors commit an encrypted-looking hash of their choice, then reveal it after
-            the commit deadline. No FHE fee — only testnet gas.
+            Create a jury panel on Primus FHETransform. Jurors encrypt their vote client-side with
+            Primus SDK; tallies are computed homomorphically on-chain.
           </p>
         </div>
         <span className="pill pill-blue">Step 1 · Create</span>
       </div>
+
+      {adminAddress && account && !isAdmin ? (
+        <div className="alert alert-warn">
+          Connected wallet ({shortAddr(account, 6)}) is not the contract admin (
+          {shortAddr(adminAddress, 6)}). Only the admin can open disputes on this deployed Primus
+          contract.
+        </div>
+      ) : null}
 
       <div className="field-grid">
         <label className="field field-wide">
@@ -150,31 +167,19 @@ export default function CreateDisputeForm({ account, walletReady, busy, onCreate
         </label>
 
         <label className="field">
-          <span>Commit phase (seconds)</span>
+          <span>Voting window (seconds)</span>
           <input
             type="number"
-            min={10}
-            max={86400}
-            value={commitSeconds}
-            onChange={(e) => setCommitSeconds(Number(e.target.value))}
+            min={30}
+            max={604800}
+            value={votingSeconds}
+            onChange={(e) => setVotingSeconds(Number(e.target.value))}
           />
-          <small className="hint">Jurors can submit their sealed commitment during this window.</small>
+          <small className="hint">Jurors submit FHE-encrypted votes before this deadline.</small>
         </label>
 
         <label className="field">
-          <span>Reveal phase (seconds)</span>
-          <input
-            type="number"
-            min={10}
-            max={86400}
-            value={revealSeconds}
-            onChange={(e) => setRevealSeconds(Number(e.target.value))}
-          />
-          <small className="hint">After commit closes, jurors reveal choice + salt.</small>
-        </label>
-
-        <label className="field">
-          <span>Quorum (reveals needed)</span>
+          <span>Quorum (votes needed)</span>
           <input
             type="number"
             min={1}
@@ -182,41 +187,35 @@ export default function CreateDisputeForm({ account, walletReady, busy, onCreate
             value={quorum}
             onChange={(e) => setQuorum(Number(e.target.value))}
           />
-          <small className="hint">Minimum revealed votes required to finalize.</small>
+          <small className="hint">Minimum valid votes required to finalize.</small>
         </label>
 
-        <div className="field">
+        <div className="field field-wide">
           <span>Quick presets</span>
           <div className="preset-row">
             <button
               type="button"
               className="btn btn-ghost btn-small"
-              onClick={() => {
-                setCommitSeconds(90);
-                setRevealSeconds(60);
-              }}
+              onClick={() => setVotingSeconds(120)}
             >
-              Demo · 90s / 60s
+              Demo · 2m
             </button>
             <button
               type="button"
               className="btn btn-ghost btn-small"
-              onClick={() => {
-                setCommitSeconds(600);
-                setRevealSeconds(1800);
-              }}
+              onClick={() => setVotingSeconds(3600)}
             >
-              Standard · 10m / 30m
+              Standard · 1h
             </button>
           </div>
-          <small className="hint">Use a short commit window while presenting live.</small>
+          <small className="hint">Admin pays a small tBNB FHE fee (~0.00001 tBNB) on creation.</small>
         </div>
       </div>
 
       {formError ? <div className="alert alert-error">{formError}</div> : null}
 
       <div className="form-footer">
-        <span className="muted small">Chain 97 · ConfidentialVotingSealed</span>
+        <span className="muted small">Chain 97 · ConfidentialVotingPrimus</span>
         <button type="submit" className="btn btn-primary" disabled={busy || !account || !walletReady}>
           {busy
             ? "Creating dispute…"
@@ -224,7 +223,7 @@ export default function CreateDisputeForm({ account, walletReady, busy, onCreate
               ? "Connect wallet to create"
               : !walletReady
                 ? "Switch wallet to chain 97 first"
-                : "Create sealed dispute"}
+                : "Create FHE dispute"}
         </button>
       </div>
     </form>

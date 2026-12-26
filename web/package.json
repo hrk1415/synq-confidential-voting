@@ -4,10 +4,11 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "next build --webpack",
     "start": "next start"
   },
   "dependencies": {
+    "@primuslabs/fhetransform-sdk": "^0.4.7",
     "ethers": "^6.18.0",
     "next": "^16.5.3",
     "react": "^19.3.1",

@@ -8,7 +8,7 @@ const MAX_BODY_BYTES = 8_000;
 const RATE_LIMIT = 20;
 const RATE_WINDOW_MS = 60_000;
 
-const PHASES = new Set(["commit", "reveal", "finalize", "finalized", "cancelled"]);
+const PHASES = new Set(["open", "closed", "finalized", "commit", "reveal", "finalize", "cancelled"]);
 const OUTCOME_LABELS = ["No outcome", "Release to Freelancer", "Refund Client", "Split"];
 const HEX_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const HEX_BYTES32 = /^0x[0-9a-fA-F]{64}$/;
@@ -75,8 +75,8 @@ function sanitizeDispute(input: Record<string, unknown>) {
   const creator =
     typeof input.creator === "string" && HEX_ADDRESS.test(input.creator) ? input.creator : "";
 
-  const commitDeadline = seconds(input.commitDeadline);
-  const revealDeadline = seconds(input.revealDeadline);
+  const commitDeadline = seconds(input.commitDeadline ?? input.deadline);
+  const revealDeadline = seconds(input.revealDeadline ?? input.deadline);
   const currentChainTime = seconds(input.currentTime);
 
   const data = {

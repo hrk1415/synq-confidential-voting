@@ -24,6 +24,8 @@ import {
 import {
   CHAIN_ID,
   CONTRACT_ADDRESS,
+  CREATE_DISPUTE_FEE,
+  DEPLOY_BLOCK,
   EXPLORER_URL,
   RPC_URL,
   explorerAddress,
@@ -83,6 +85,7 @@ export default function VotingApp() {
 
   const [disputes, setDisputes] = useState<Dispute[]>([]);
   const [totalDisputes, setTotalDisputes] = useState<number>(0);
+  const [adminAddress, setAdminAddress] = useState<string>("");
   const [chainNow, setChainNow] = useState<number>(() => Math.floor(Date.now() / 1000));
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -116,12 +119,41 @@ export default function VotingApp() {
   const refresh = useCallback(
     async (silent = true) => {
       try {
-        const block = await provider.getBlock("latest");
+        const [block, countRaw, contractAdmin] = await Promise.all([
+          provider.getBlock("latest"),
+          readContract.disputeCount(),
+          readContract.admin().catch(() => ""),
+        ]);
+        const latestBlock = block ? Number(block.number) : 0;
         const ts = block ? Number(block.timestamp) : Math.floor(Date.now() / 1000);
         setChainNow(ts);
+        if (contractAdmin) setAdminAddress(String(contractAdmin));
 
-        const count = Number(await readContract.disputeCount());
+        const count = Number(countRaw);
         setTotalDisputes(count);
+
+        // Best-effort lookup of creator + jurors from DisputeCreated logs (public RPCs may cap range).
+        const metaById = new Map<number, { creator: string; jurors: string[] }>();
+        if (count > 0 && latestBlock > 0) {
+          try {
+            const fromBlock = Math.max(DEPLOY_BLOCK, latestBlock - 45_000);
+            const logs = await readContract.queryFilter(
+              readContract.filters.DisputeCreated(),
+              fromBlock,
+              latestBlock
+            );
+            for (const log of logs) {
+              const parsed = "args" in log ? log.args : null;
+              if (!parsed) continue;
+              metaById.set(Number(parsed.disputeId), {
+                creator: String(parsed.creator),
+                jurors: Array.from(parsed.jurors as string[]),
+              });
+            }
+          } catch {
+            // Public RPC rejected wide eth_getLogs; card still works via isJuror/hasVoted.
+          }
+        }
 
         const ids: number[] = [];
         for (let i = count - 1; i >= Math.max(0, count - 12); i--) ids.push(i);
@@ -129,23 +161,27 @@ export default function VotingApp() {
         const list = await Promise.all(
           ids.map(async (id): Promise<Dispute> => {
             const d = await readContract.getDispute(id);
-            const jurors = (await readContract.getJurors(id)) as string[];
+            const meta = metaById.get(id);
             return {
               id,
               dealId: d.dealId,
-              creator: d.creator,
-              commitDeadline: Number(d.commitDeadline),
-              revealDeadline: Number(d.revealDeadline),
+              creator: meta?.creator ?? "",
+              deadline: Number(d.deadline),
               quorum: Number(d.quorum),
-              commitCount: Number(d.commitCount),
-              revealCount: Number(d.revealCount),
-              releaseVotes: Number(d.releaseVotes),
-              refundVotes: Number(d.refundVotes),
-              splitVotes: Number(d.splitVotes),
-              finalized: Boolean(d.finalized),
-              cancelled: Boolean(d.cancelled),
+              voteCount: Number(d.voteCount),
+              status: Number(d.status),
               outcome: Number(d.outcome),
-              jurors,
+              tallyHandles: [
+                String(d.tallyHandles[0]),
+                String(d.tallyHandles[1]),
+                String(d.tallyHandles[2]),
+              ],
+              finalTallies: [
+                Number(d.finalTallies[0]),
+                Number(d.finalTallies[1]),
+                Number(d.finalTallies[2]),
+              ],
+              jurors: meta?.jurors ?? [],
             };
           })
         );
@@ -195,7 +231,6 @@ export default function VotingApp() {
 
         if (chainId !== CHAIN_ID) {
           if (!requestAccess) {
-            // Connected but wrong network: show account and let the user switch explicitly.
             setAccount(ethers.getAddress(accounts[0]));
             setSigner(null);
             setWalletChainId(chainId);
@@ -313,20 +348,15 @@ export default function VotingApp() {
       const dealId = /^0x[0-9a-fA-F]{64}$/.test(input.dealLabel)
         ? input.dealLabel
         : ethers.id(input.dealLabel);
-      const commitDeadline = ts + input.commitSeconds;
-      const revealDeadline = commitDeadline + input.revealSeconds;
+      const deadline = ts + input.votingSeconds;
       const write = getWriteContract(signer);
-      const tx = await write.createDispute(
-        dealId,
-        input.jurors,
-        commitDeadline,
-        revealDeadline,
-        input.quorum
-      );
-      notify("info", `Creating dispute… tx ${tx.hash.slice(0, 12)}…`);
+      const tx = await write.createDispute(dealId, input.jurors, deadline, input.quorum, {
+        value: CREATE_DISPUTE_FEE,
+      });
+      notify("info", `Creating FHE dispute… tx ${tx.hash.slice(0, 12)}…`);
       const receipt = await tx.wait();
       if (receipt && receipt.status === 0) throw new Error("createDispute reverted on-chain");
-      notify("success", "Sealed dispute opened on-chain. Share it with your jurors.");
+      notify("success", "FHE dispute opened on-chain. Share it with your jurors.");
       await refresh(true);
       return true;
     } catch (err) {
@@ -338,10 +368,10 @@ export default function VotingApp() {
   }
 
   const activeCount = disputes.filter((d) => {
-    const p = getPhase(d, chainNow);
-    return p === "commit" || p === "reveal" || p === "finalize";
+    const p = getPhase(d);
+    return p === "open" || p === "closed";
   }).length;
-  const finalizedCount = disputes.filter((d) => d.finalized).length;
+  const finalizedCount = disputes.filter((d) => getPhase(d) === "finalized").length;
 
   return (
     <div className="app-shell" id="top">
@@ -435,18 +465,18 @@ export default function VotingApp() {
           <div className="header-title">
             <div>
               <div className="title-row">
-                <h1 className="page-title">Sealed Dispute Voting</h1>
+                <h1 className="page-title">Confidential FHE Voting</h1>
                 <div className="help-wrap">
-                  <a href="#how" className="help-dot" aria-label="About sealed dispute voting">
+                  <a href="#how" className="help-dot" aria-label="About Primus FHE dispute voting">
                     ?
                   </a>
                   <div className="help-tip" role="tooltip">
-                    Jurors commit a sealed vote, reveal it after the deadline, and the contract
-                    finalizes the outcome automatically from the public tally. No admin discretion.
+                    Jurors encrypt their vote client-side via Primus FHETransform. Tallies are
+                    computed homomorphically on-chain and decrypted only after voting closes via KMS.
                   </div>
                 </div>
               </div>
-              <p className="header-sub">Private jury votes · verifiable on-chain outcomes</p>
+              <p className="header-sub">Primus FHETransform · homomorphic on-chain jury</p>
             </div>
           </div>
           <div className="top-actions">
@@ -555,16 +585,16 @@ export default function VotingApp() {
         <main className="page">
           <section className="hero">
             <div className="hero-copy">
-              <span className="eyebrow">SYNQ · DISPUTE RESOLUTION POC</span>
+              <span className="eyebrow">SYNQ · PRIMUS FHE DISPUTE RESOLUTION</span>
               <h2>
-                Sealed jury votes.
+                Encrypted jury votes.
                 <br />
-                <span className="gradient-text">Verifiable on-chain outcome.</span>
+                <span className="gradient-text">Homomorphic on-chain outcome.</span>
               </h2>
               <p className="hero-sub">
-                Jurors commit a hidden choice, reveal it after the deadline, and the contract tallies
-                the result automatically. Strict plurality wins — ties fall back to Split. Live on BNB
-                Smart Chain Testnet.
+                Jurors encrypt their choice locally with Primus FHETransform SDK. Tallies are
+                computed on encrypted ciphertexts by Primus FHEExecutor and unlocked via KMS proof
+                only after voting closes.
               </p>
               <div className="hero-actions">
                 <a href="#create" className="btn btn-primary">
@@ -575,7 +605,7 @@ export default function VotingApp() {
                 </a>
               </div>
               <div className="contract-line">
-                <span className="muted small">Contract</span>
+                <span className="muted small">Primus Contract</span>
                 <a
                   className="mono small"
                   href={explorerAddress(CONTRACT_ADDRESS)}
@@ -606,24 +636,24 @@ export default function VotingApp() {
                 <div className="flow-step">
                   <span className="flow-num">1</span>
                   <div>
-                    <b>Commit</b>
-                    <p className="muted small">Juror submits hash(dispute, juror, choice, salt).</p>
+                    <b>Encrypt & Vote</b>
+                    <p className="muted small">Juror encrypts choice via Primus SDK; FHEExecutor tallies.</p>
                   </div>
                 </div>
                 <div className="flow-arrow">→</div>
                 <div className="flow-step">
                   <span className="flow-num">2</span>
                   <div>
-                    <b>Reveal</b>
-                    <p className="muted small">After deadline, choice + salt are verified on-chain.</p>
+                    <b>Close & ACL</b>
+                    <p className="muted small">Marks tally handles publicly decryptable on Primus ACL.</p>
                   </div>
                 </div>
                 <div className="flow-arrow">→</div>
                 <div className="flow-step">
                   <span className="flow-num">3</span>
                   <div>
-                    <b>Finalize</b>
-                    <p className="muted small">Strict plurality wins; tie → Split. No admin needed.</p>
+                    <b>KMS Finalize</b>
+                    <p className="muted small">Verifies KMS proof on-chain; strict plurality wins.</p>
                   </div>
                 </div>
               </div>
@@ -662,7 +692,7 @@ export default function VotingApp() {
               <div className="empty-state">
                 <b>No disputes yet</b>
                 <p className="muted small">
-                  Open the first sealed dispute below and share it with your jury.
+                  Open the first FHE dispute below and share it with your jury.
                 </p>
               </div>
             ) : (
@@ -673,6 +703,8 @@ export default function VotingApp() {
                     dispute={d}
                     chainNow={chainNow}
                     account={account}
+                    adminAddress={adminAddress}
+                    provider={provider}
                     signer={signer}
                     readContract={readContract}
                     onConnect={connect}
@@ -688,6 +720,7 @@ export default function VotingApp() {
           <section id="create" className="section">
             <CreateDisputeForm
               account={account}
+              adminAddress={adminAddress}
               walletReady={!!signer}
               busy={creating}
               onCreate={handleCreate}
@@ -699,7 +732,7 @@ export default function VotingApp() {
             <div className="section-head">
               <div>
                 <span className="section-kicker">HOW IT WORKS</span>
-                <h2>Sealed voting, step by step</h2>
+                <h2>Primus FHE voting, step by step</h2>
               </div>
             </div>
             <div className="how-grid">
@@ -707,33 +740,33 @@ export default function VotingApp() {
                 <span className="how-icon">
                   <LockIcon size={19} />
                 </span>
-                <h4>Sealed choice</h4>
+                <h4>Client-side FHE encrypt</h4>
                 <p className="muted small">
-                  During the commit phase, only <span className="mono">keccak256(disputeId, juror,
-                  choice, salt)</span> is stored. The choice cannot be read on-chain, and the salt
-                  stays in the juror&apos;s browser.
+                  Each juror encrypts their choice locally with{" "}
+                  <span className="mono">@primuslabs/fhetransform-sdk</span>. Individual votes are
+                  never exposed in plaintext on-chain.
                 </p>
               </div>
               <div className="how-card">
                 <span className="how-icon">
                   <SearchIcon size={19} />
                 </span>
-                <h4>On-chain reveal</h4>
+                <h4>Homomorphic tally</h4>
                 <p className="muted small">
-                  Once the commit deadline passes, each juror reveals their choice + salt. The
-                  contract recomputes the hash and only accepts it if it matches the original
-                  commitment.
+                  The contract compares and sums encrypted votes via{" "}
+                  <span className="mono">FHEExecutor</span>, updating encrypted tally handles while
+                  preserving juror privacy.
                 </p>
               </div>
               <div className="how-card">
                 <span className="how-icon">
                   <ScaleIcon size={19} />
                 </span>
-                <h4>Automatic outcome</h4>
+                <h4>KMS proof & outcome</h4>
                 <p className="muted small">
-                  With quorum revealed and the reveal window closed, anyone can finalize. Strict
-                  plurality gives Release or Refund; every tie falls back to Split. No admin
-                  discretion.
+                  After <span className="mono">closeVoting</span> unlocks the tally handles on Primus
+                  ACL, <span className="mono">publicDecrypt</span> fetches a KMS signature verified
+                  on-chain in <span className="mono">finalize</span>.
                 </p>
               </div>
               <div className="how-card">
@@ -743,21 +776,19 @@ export default function VotingApp() {
                 <h4>AI briefing</h4>
                 <p className="muted small">
                   The AI briefing explains any dispute in plain language from public on-chain data
-                  only — never from secret choices or salts.
+                  only — never from encrypted ballots.
                 </p>
               </div>
             </div>
             <p className="muted tiny footnote">
-              Presentation POC: sealed commit-reveal voting on BNB Smart Chain Testnet (chain 97).
-              Individual choices become public at reveal time; only aggregate tallies drive the
-              outcome. FHE-based confidential voting (Primus FHETransform) is kept in{" "}
-              <span className="mono">contracts/primus</span> as a future-ready path.
+              Powered by Primus FHETransform on BNB Smart Chain Testnet (chain 97). Note: live
+              encrypt/publicDecrypt requires Primus&apos;s testnet Jazz relayer to be funded.
             </p>
           </section>
         </main>
 
         <footer className="footer">
-          <span>Synq Confidential Voting POC</span>
+          <span>Synq Confidential Voting · Primus FHE</span>
           <span className="muted">·</span>
           <span className="muted">BNB Smart Chain Testnet 97</span>
           <span className="muted">·</span>

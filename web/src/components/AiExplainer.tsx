@@ -33,15 +33,15 @@ export default function AiExplainer({ dispute, phase, chainNow }: Props) {
             status: phase,
             quorum: dispute.quorum,
             jurorsCount: dispute.jurors.length,
-            commitDeadline: dispute.commitDeadline,
-            revealDeadline: dispute.revealDeadline,
-            commitCount: dispute.commitCount,
-            revealCount: dispute.revealCount,
-            releaseVotes: dispute.releaseVotes,
-            refundVotes: dispute.refundVotes,
-            splitVotes: dispute.splitVotes,
-            finalized: dispute.finalized,
-            cancelled: dispute.cancelled,
+            commitDeadline: dispute.deadline,
+            revealDeadline: dispute.deadline,
+            commitCount: dispute.voteCount,
+            revealCount: dispute.status === 2 ? dispute.voteCount : 0,
+            releaseVotes: dispute.finalTallies[0],
+            refundVotes: dispute.finalTallies[1],
+            splitVotes: dispute.finalTallies[2],
+            finalized: dispute.status === 2,
+            cancelled: false,
             outcome: dispute.outcome,
             currentTime: chainNow,
           },
@@ -81,8 +81,8 @@ export default function AiExplainer({ dispute, phase, chainNow }: Props) {
             <span className="ai-powered">Beta</span>
           </div>
           <p className="muted small">
-            Sends only public on-chain data (never your secret choice/salt) to generate a neutral status
-            explanation.
+            Sends only public on-chain data (never your encrypted FHE vote) to generate a neutral
+            status explanation.
           </p>
         </div>
         <button type="button" className="btn btn-ai btn-small" onClick={explain} disabled={loading}>

@@ -3,9 +3,11 @@ import { VOTING_ABI } from "./abi";
 
 export const CHAIN_ID = Number(process.env.NEXT_PUBLIC_CHAIN_ID || 97);
 export const CONTRACT_ADDRESS =
-  process.env.NEXT_PUBLIC_CONTRACT_ADDRESS || "0x46d23ebEC1153B0905401e9a7e45B9be44301C0d";
+  process.env.NEXT_PUBLIC_CONTRACT_ADDRESS || "0x7139b86490ff9288417BBbc3eeE451E25b742445";
 export const RPC_URL = process.env.NEXT_PUBLIC_RPC_URL || "https://bsc-testnet-rpc.publicnode.com";
 export const EXPLORER_URL = "https://testnet.bscscan.com";
+export const DEPLOY_BLOCK = 149547968;
+export const CREATE_DISPUTE_FEE = ethers.parseEther("0.00001");
 
 export const CHOICES = [
   {
@@ -33,42 +35,21 @@ export const CHOICES = [
 
 export const OUTCOME_NAMES = ["No outcome", "Release to Freelancer", "Refund Client", "Split"] as const;
 
-export type Phase = "commit" | "reveal" | "finalize" | "finalized" | "cancelled";
+export type Phase = "open" | "closed" | "finalized";
 export type ToastKind = "success" | "error" | "info";
 
 export type Dispute = {
   id: number;
   dealId: string;
   creator: string;
-  commitDeadline: number;
-  revealDeadline: number;
+  deadline: number;
   quorum: number;
-  commitCount: number;
-  revealCount: number;
-  releaseVotes: number;
-  refundVotes: number;
-  splitVotes: number;
-  finalized: boolean;
-  cancelled: boolean;
+  voteCount: number;
+  status: number; // 0 = Open, 1 = Closed, 2 = Finalized
   outcome: number;
+  tallyHandles: [string, string, string];
+  finalTallies: [number, number, number];
   jurors: string[];
-};
-
-export type Ballot = {
-  commitment: string;
-  committed: boolean;
-  revealed: boolean;
-  choice: number;
-};
-
-export type SavedVote = {
-  disputeId: number;
-  contract: string;
-  juror: string;
-  choice: number;
-  salt: string;
-  commitment: string;
-  savedAt: string;
 };
 
 export function getReadProvider() {
@@ -83,16 +64,13 @@ export function getWriteContract(signer: ethers.Signer) {
   return new ethers.Contract(CONTRACT_ADDRESS, VOTING_ABI, signer);
 }
 
-export function getPhase(d: Dispute, now: number): Phase {
-  if (d.cancelled) return "cancelled";
-  if (d.finalized) return "finalized";
-  if (now < d.commitDeadline) return "commit";
-  if (now <= d.revealDeadline) return "reveal";
-  return "finalize";
+export function getPhase(d: Dispute): Phase {
+  if (d.status === 2) return "finalized";
+  if (d.status === 1) return "closed";
+  return "open";
 }
 
-export function outcomeName(outcome: number, cancelled = false): string {
-  if (cancelled) return "Cancelled (quorum not met)";
+export function outcomeName(outcome: number): string {
   return OUTCOME_NAMES[outcome] ?? "Unknown";
 }
 
@@ -131,20 +109,6 @@ export function formatDateTime(unixSeconds: number): string {
   });
 }
 
-export function computeCommitmentLocal(disputeId: number, juror: string, choice: number, salt: string): string {
-  const coder = ethers.AbiCoder.defaultAbiCoder();
-  return ethers.keccak256(
-    coder.encode(
-      ["uint256", "address", "uint8", "bytes32"],
-      [BigInt(disputeId), juror, choice, salt]
-    )
-  );
-}
-
-export function savedVoteKey(disputeId: number, juror: string): string {
-  return `synq-sealed-vote:${CHAIN_ID}:${CONTRACT_ADDRESS.toLowerCase()}:${disputeId}:${juror.toLowerCase()}`;
-}
-
 export function explorerTx(hash: string): string {
   return `${EXPLORER_URL}/tx/${hash}`;
 }
@@ -177,8 +141,10 @@ export function friendlyError(err: unknown): string {
       }
     }
   }
-  if (e?.shortMessage) return e.shortMessage;
-  if (e?.reason) return e.reason;
-  if (e?.message) return e.message;
+  const msg = e?.shortMessage || e?.reason || e?.message || "";
+  if (msg.toLowerCase().includes("insufficient funds for gas * price + value")) {
+    return "Primus Jazz relayer on BNB Testnet 97 is currently out of gas funds, so encrypt/publicDecrypt cannot complete yet.";
+  }
+  if (msg) return msg;
   return "Transaction failed";
 }

@@ -1283,21 +1283,25 @@ select:focus-visible {
   box-shadow: none;
 }
 
-.status-commit {
+.status-commit,
+.status-open {
   color: #e4e4e7;
   background: #1f1f1f;
   border-color: #3a3a3a;
 }
-.status-commit .dot {
+.status-commit .dot,
+.status-open .dot {
   background: #a1a1aa;
 }
 
-.status-reveal {
+.status-reveal,
+.status-closed {
   color: #fde68a;
   background: rgba(251, 191, 36, 0.07);
   border-color: rgba(251, 191, 36, 0.26);
 }
-.status-reveal .dot {
+.status-reveal .dot,
+.status-closed .dot {
   background: var(--warn);
   animation: pulse 1.4s ease-in-out infinite;
 }
